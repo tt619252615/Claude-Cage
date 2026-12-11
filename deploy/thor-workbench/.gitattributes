@@ -1,0 +1,2 @@
+# Unified-diff context lines legitimately start with a space.
+herdr/*.patch whitespace=-blank-at-eol

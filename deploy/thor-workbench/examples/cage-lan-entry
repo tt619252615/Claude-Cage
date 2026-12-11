@@ -1,0 +1,9 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+address=$(jq -er '.listen' "$HOME/.config/cage-launcher/lan.json")
+cage_cli=${CAGE_CLI:-claude-cage}
+"$cage_cli" server-entry --json | jq -er --arg origin "https://$address" '
+    select(.origin == "http://localhost:17777" and (.ticket | type == "string" and length > 0))
+    | $origin + "/#" + .ticket
+'

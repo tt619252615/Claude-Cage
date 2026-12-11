@@ -1,0 +1,79 @@
+#cage-web-translation {
+  position: fixed;
+  right: 16px;
+  bottom: 16px;
+  z-index: 500;
+  color: var(--ink, #282c29);
+  font: inherit;
+  font-size: 13px;
+}
+#cage-web-translation [hidden] { display: none !important; }
+#cage-web-translation button {
+  min-height: 34px;
+  padding: 6px 12px;
+  border: 1px solid var(--line, #c9cec8);
+  border-radius: 6px;
+  background: var(--surface, #f5f6f2);
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+}
+#cage-web-translation button:disabled { opacity: 0.5; cursor: default; }
+#cage-web-translation button:focus-visible,
+#cage-web-translation textarea:focus-visible {
+  outline: 2px solid var(--accent, #4a7058);
+  outline-offset: 2px;
+}
+#cage-web-translation .cage-translation-toggle { display: block; margin-left: auto; }
+#cage-web-translation .cage-translation-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  width: min(420px, calc(100vw - 32px));
+  max-height: calc(100dvh - 90px);
+  overflow: auto;
+  box-sizing: border-box;
+  margin-bottom: 8px;
+  padding: 16px;
+  border: 1px solid var(--line, #c9cec8);
+  border-radius: 8px;
+  background: var(--paper, #f5f6f2);
+}
+#cage-web-translation .cage-translation-heading,
+#cage-web-translation .cage-translation-actions {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+#cage-web-translation .cage-translation-heading strong { font-size: 15px; }
+#cage-web-translation p { margin: 0; line-height: 1.5; }
+#cage-web-translation .cage-translation-hint,
+#cage-web-translation .cage-translation-status { color: var(--muted, #626d65); }
+#cage-web-translation label { font-weight: 600; }
+#cage-web-translation textarea {
+  display: block;
+  box-sizing: border-box;
+  width: 100%;
+  min-height: 96px;
+  resize: vertical;
+  padding: 9px 10px;
+  border: 1px solid var(--line, #c9cec8);
+  border-radius: 5px;
+  background: var(--surface, #eef1eb);
+  color: inherit;
+  font: inherit;
+  font-size: 14px;
+  line-height: 1.55;
+}
+#cage-web-translation .cage-translation-primary {
+  background: var(--ink, #344c3c);
+  color: var(--paper, #f5f6f2);
+}
+#cage-web-translation .cage-translation-actions > :first-child { flex: 1; }
+#cage-web-translation [data-error="true"] { color: var(--danger, #af483c); }
+@media (max-width: 520px) {
+  #cage-web-translation { right: 10px; bottom: 10px; }
+  #cage-web-translation .cage-translation-panel { width: calc(100vw - 20px); padding: 12px; }
+  #cage-web-translation textarea { min-height: 80px; font-size: 16px; }
+}

@@ -1,0 +1,397 @@
+--- a/src/client/frame_output.rs
++++ b/src/client/frame_output.rs
+@@ -11,12 +11,25 @@
+ pub(crate) struct ComposedFrame {
+     pub(crate) frame: FrameData,
+     pub(crate) graphics: GraphicsOutput,
++    pub(crate) cage_tabs: Vec<CageTabIcon>,
++}
++
++#[derive(Debug, PartialEq, Eq, serde::Serialize)]
++pub(crate) struct CageTabIcon(pub u16, pub u16, pub &'static str, pub &'static str);
++
++pub(crate) fn cage_tabs_enabled() -> bool {
++    static ENABLED: OnceLock<bool> = OnceLock::new();
++    *ENABLED.get_or_init(|| std::env::var_os("CAGE_HERDR_VIEW_ID").is_some())
+ }
+ 
+ impl From<FrameData> for ComposedFrame {
+     fn from(mut frame: FrameData) -> Self {
+         let graphics = GraphicsOutput::from_bytes(std::mem::take(&mut frame.graphics));
+-        Self { frame, graphics }
++        Self {
++            frame,
++            graphics,
++            cage_tabs: Vec::new(),
++        }
+     }
+ }
+ 
+--- a/src/client/mod.rs
++++ b/src/client/mod.rs
+@@ -455,6 +455,7 @@
+     let mut state = ClientState {
+         blit_encoder: render_ansi::BlitEncoder::new(),
+         image_files: image_files::FileTransport::from_environment(),
++        last_cage_tabs: None,
+         mouse_capture_active: config.mouse_capture_active,
+         endpoint_mouse_capture_requested: false,
+         endpoint_sgr_pixels_requested: false,
+--- a/src/client/state.rs
++++ b/src/client/state.rs
+@@ -34,6 +34,7 @@
+     /// Stateful semantic-frame encoder used when the server sends FrameData.
+     pub(super) blit_encoder: render_ansi::BlitEncoder,
+     pub(super) image_files: image_files::FileTransport,
++    pub(super) last_cage_tabs: Option<((u16, u16), Vec<frame_output::CageTabIcon>)>,
+     pub(super) mouse_capture_active: bool,
+     pub(super) endpoint_mouse_capture_requested: bool,
+     pub(super) endpoint_sgr_pixels_requested: bool,
+@@ -105,6 +106,7 @@
+         Self {
+             blit_encoder: render_ansi::BlitEncoder::new(),
+             image_files: image_files::FileTransport::default(),
++            last_cage_tabs: None,
+             mouse_capture_active: false,
+             endpoint_mouse_capture_requested: false,
+             endpoint_sgr_pixels_requested: false,
+@@ -564,6 +566,7 @@
+         let frame_output::ComposedFrame {
+             frame: mut frame_data,
+             graphics,
++            cage_tabs,
+         } = frame_data.into();
+         // With capture enabled, host OSC 8 can intercept Ctrl-click before plugins.
+         // Keep semantic links internally and restore native links when capture is off.
+@@ -581,11 +584,28 @@
+         } else {
+             self.blit_encoder.encode(&frame_data, self.repaint_pending)
+         };
+-        if let Err(error) = self.write_composed_output(writer, &encoded.bytes, graphics) {
++        let cage_tabs = ((frame_data.width, frame_data.height), cage_tabs);
++        let send_cage_tabs = frame_output::cage_tabs_enabled()
++            && (self.repaint_pending || self.last_cage_tabs.as_ref() != Some(&cage_tabs));
++        let result = self
++            .write_composed_output(writer, &encoded.bytes, graphics)
++            .and_then(|()| {
++                if send_cage_tabs {
++                    writer.write_all(b"\x1b]777;cage-herdr-tabs;")?;
++                    serde_json::to_writer(&mut *writer, &cage_tabs).map_err(io::Error::other)?;
++                    writer.write_all(b"\x07")?;
++                    writer.flush()?;
++                }
++                Ok(())
++            });
++        if let Err(error) = result {
+             tracing::warn!(%error, "failed to present client frame");
+             self.repaint_pending = true;
+             return false;
+         }
++        if send_cage_tabs {
++            self.last_cage_tabs = Some(cage_tabs);
++        }
+         self.blit_encoder.commit(frame_data, encoded);
+         self.repaint_pending = false;
+         true
+--- a/src/client/shell/composition.rs
++++ b/src/client/shell/composition.rs
+@@ -721,7 +721,18 @@
+             self.hits.popup = None;
+         }
+         let graphics = self.compose_graphics(layout, &occlusion);
+-        Some(crate::client::frame_output::ComposedFrame { frame, graphics })
++        let cage_tabs = if self.overlay.is_none()
++            && self.endpoint_status(&self.active_endpoint_id) == Some(ClientEndpointStatus::Online)
++        {
++            std::mem::take(&mut self.hits.cage_tab_icons)
++        } else {
++            Vec::new()
++        };
++        Some(crate::client::frame_output::ComposedFrame {
++            frame,
++            graphics,
++            cage_tabs,
++        })
+     }
+ }
+ 
+--- a/src/client/shell/endpoint_agent_state.rs
++++ b/src/client/shell/endpoint_agent_state.rs
+@@ -9,6 +9,7 @@
+     acknowledged: HashMap<String, u64>,
+     completed: HashMap<String, u64>,
+     working: HashSet<String>,
++    tab_strip_status: HashMap<String, (AgentStatus, &'static str)>,
+     pending_completions: Option<(
+         Option<u64>,
+         crate::protocol::endpoint::EndpointAgentCompletions,
+@@ -77,6 +78,8 @@
+                     && projection.revision == snapshot.revision
+             })
+             .map(|(_, projection)| projection.completions);
++        use AgentStatus::{Blocked, Done, Working};
++        self.tab_strip_status.clear();
+         for agent in &mut snapshot.agents {
+             match agent.agent_status {
+                 AgentStatus::Working => {
+@@ -110,6 +113,31 @@
+                     self.completed.remove(&agent.pane_id);
+                 }
+             }
++            // The tab strip shows completed work even after the pane has been viewed.
++            let status = match agent.agent_status {
++                Blocked => Blocked,
++                Working => Working,
++                _ if self.completed.contains_key(&agent.pane_id) => Done,
++                status => status,
++            };
++            let kind = match agent.agent.as_deref() {
++                Some("claude") => "claude",
++                Some("codex") => "codex",
++                _ => "agent",
++            };
++            let rank = |status| match status {
++                Blocked => 3,
++                Working => 2,
++                Done => 1,
++                _ => 0,
++            };
++            let tab = self
++                .tab_strip_status
++                .entry(agent.tab_id.clone())
++                .or_insert((status, kind));
++            if (rank(status), kind != "agent") > (rank(tab.0), tab.1 != "agent") {
++                *tab = (status, kind);
++            }
+             agent.agent_status = self.projected_status(agent);
+         }
+         project_aggregate_status(snapshot);
+@@ -161,6 +189,14 @@
+         })
+     }
+ 
++    pub(super) fn tab_strip_status(&self, tab_id: &str) -> Option<AgentStatus> {
++        self.tab_strip_status.get(tab_id).map(|entry| entry.0)
++    }
++
++    pub(super) fn tab_strip_agent(&self, tab_id: &str) -> Option<&'static str> {
++        self.tab_strip_status.get(tab_id).map(|entry| entry.1)
++    }
++
+     fn projected_status(&self, agent: &ClientShellAgent) -> AgentStatus {
+         match agent.agent_status {
+             AgentStatus::Idle | AgentStatus::Done => {
+@@ -432,6 +468,41 @@
+ 
+         assert!(presentation.acknowledge_surface(&mut completed, &surface(2), Some(true)));
+         assert_eq!(completed.agents[0].agent_status, AgentStatus::Idle);
++        assert_eq!(
++            presentation.tab_strip_status("tab"),
++            Some(AgentStatus::Done)
++        );
++
++        let mut running_again = snapshot(AgentStatus::Working, 6, 3);
++        presentation.project_snapshot(&mut running_again);
++        assert_eq!(
++            presentation.tab_strip_status("tab"),
++            Some(AgentStatus::Working)
++        );
++    }
++
++    #[test]
++    fn tab_strip_recovers_completed_work_on_attach_without_marking_it_unread() {
++        let mut presentation = EndpointAgentPresentation::default();
++        let mut completed = snapshot(AgentStatus::Idle, 5, 1);
++        presentation.receive_completions(None, completions("endpoint-boot", 1, Some(5)));
++        presentation.project_snapshot(&mut completed);
++        assert_eq!(completed.agents[0].agent_status, AgentStatus::Idle);
++        assert_eq!(
++            presentation.tab_strip_status("tab"),
++            Some(AgentStatus::Done)
++        );
++
++        let mut running = snapshot(AgentStatus::Idle, 5, 2);
++        let mut another_agent = agent(AgentStatus::Working, 6);
++        another_agent.pane_id = "other-pane".into();
++        running.agents.push(another_agent);
++        presentation.receive_completions(None, completions("endpoint-boot", 2, Some(5)));
++        presentation.project_snapshot(&mut running);
++        assert_eq!(
++            presentation.tab_strip_status("tab"),
++            Some(AgentStatus::Working)
++        );
+     }
+ 
+     #[test]
+--- a/src/client/shell/render.rs
++++ b/src/client/shell/render.rs
+@@ -310,11 +310,17 @@
+         }
+     }
+     if layout.tab_bar.height > 0 {
++        let agent_presentation = state
++            .endpoints
++            .iter()
++            .find(|endpoint| &endpoint.endpoint_id == state.active_endpoint_id)
++            .map(|endpoint| &endpoint.agent_presentation);
+         render_tab_bar(
+             buffer,
+             layout.tab_bar,
+             snapshot,
+             config,
++            agent_presentation,
+             state.tab_scroll,
+             state.reveal_focused_tab,
+             state.tab_drag_insert_index,
+--- a/src/client/shell/state.rs
++++ b/src/client/shell/state.rs
+@@ -90,6 +90,7 @@
+     pub(super) workspace_scroll_metrics: Option<crate::pane::ScrollMetrics>,
+     pub(super) workspace_max_scroll: usize,
+     pub(super) tabs: Vec<(Rect, String)>,
++    pub(super) cage_tab_icons: Vec<crate::client::frame_output::CageTabIcon>,
+     pub(super) panes: Vec<PaneHit>,
+     pub(super) popup: Option<PaneHit>,
+     pub(super) pane_splits: Vec<PaneSplitHit>,
+--- a/src/client/shell/tabs.rs
++++ b/src/client/shell/tabs.rs
+@@ -1,5 +1,8 @@
+ use super::*;
+ 
++use crate::api::schema::AgentStatus;
++use crate::client::frame_output::{cage_tabs_enabled, CageTabIcon};
++
+ const TAB_SCROLL_BUTTON_WIDTH: u16 = 3;
+ const MIN_TAB_STRIP_WIDTH: u16 =
+     MIN_TAB_WIDTH + NEW_TAB_WIDTH + TAB_SCROLL_BUTTON_WIDTH.saturating_mul(2);
+@@ -9,6 +12,7 @@
+     area: Rect,
+     snapshot: &ClientShellSnapshot,
+     config: &ClientShellConfig,
++    agent_presentation: Option<&super::super::endpoint_agent_state::EndpointAgentPresentation>,
+     tab_scroll: &mut usize,
+     reveal_focused_tab: &mut bool,
+     tab_drag_insert_index: Option<usize>,
+@@ -114,15 +118,46 @@
+         } else {
+             Style::default().fg(palette.overlay0).bg(palette.surface0)
+         };
+-        let padding = width.saturating_sub(display_width(&name));
++        // Reserve the marker and its separator inside the existing tab padding.
++        let status = agent_presentation
++            .and_then(|presentation| presentation.tab_strip_status(&tab.tab_id))
++            .unwrap_or(tab.agent_status);
++        let (marker, marker_style) = match status {
++            AgentStatus::Blocked => ("!", style.fg(palette.red)),
++            AgentStatus::Working => ("▶", style.fg(palette.yellow)),
++            AgentStatus::Done => ("✓", style.fg(palette.teal)),
++            _ => (" ", style),
++        };
++        let padding = width.saturating_sub(display_width(&name).saturating_add(2));
+         let left = padding / 2;
+         let text = format!(
+-            "{empty:left$}{name}{empty:right_padding$}",
++            "{empty:left$}  {name}{empty:right_padding$}",
+             empty = "",
+             left = left as usize,
+             right_padding = padding.saturating_sub(left) as usize,
+         );
+         put_text(buffer, rect.x, rect.y, rect.width, &text, style);
++        put_text(
++            buffer,
++            rect.x + left,
++            rect.y,
++            1,
++            marker,
++            if tab.focused { style } else { marker_style },
++        );
++        if cage_tabs_enabled() && width >= left + 2 {
++            let kind = agent_presentation
++                .and_then(|presentation| presentation.tab_strip_agent(&tab.tab_id))
++                .unwrap_or("shell");
++            let state = match status {
++                AgentStatus::Working => "working",
++                AgentStatus::Blocked => "blocked",
++                AgentStatus::Done => "done",
++                _ => "idle",
++            };
++            hits.cage_tab_icons
++                .push(CageTabIcon(rect.x + left, rect.y, kind, state));
++        }
+         hits.tabs.push((rect, tab.tab_id.clone()));
+         first_visible.get_or_insert(index);
+         last_visible = Some(index);
+--- a/src/client/shell/tests/chrome_context.rs
++++ b/src/client/shell/tests/chrome_context.rs
+@@ -1,6 +1,71 @@
+ use super::*;
+ 
+ #[test]
++fn tab_bar_shows_agent_status_without_moving_labels_or_hitboxes() {
++    let mut update = snapshot();
++    update.tabs[0].label = "working".into();
++    update
++        .tabs
++        .extend(
++            ["blocked", "done", "idle"]
++                .into_iter()
++                .enumerate()
++                .map(|(index, label)| ClientShellTab {
++                    tab_id: format!("tab_{}", index + 2),
++                    workspace_id: "ws_1".into(),
++                    number: index + 2,
++                    label: label.into(),
++                    custom_label: false,
++                    zoomed: false,
++                    focused: false,
++                    agent_status: AgentStatus::Idle,
++                }),
++        );
++    let mut state = ClientShellState::new(ClientShellConfig::from_config(&Config::default()));
++    state.set_snapshot(Box::new(update.clone()));
++    state.set_pane_surface(surface());
++    let before = state.compose(100, 20).expect("idle tab bar");
++    let tabs = state.hits.tabs.clone();
++    assert_eq!(tabs.len(), 4);
++
++    update.revision += 1;
++    update.tabs[0].agent_status = AgentStatus::Working;
++    update.tabs[1].agent_status = AgentStatus::Blocked;
++    update.tabs[2].agent_status = AgentStatus::Done;
++    let mut next_surface = surface();
++    next_surface.projection_revision = update.revision;
++    next_surface.surface_revision += 1;
++    state.set_snapshot(Box::new(update));
++    state.set_pane_surface(next_surface);
++    let after = state.compose(100, 20).expect("tab bar with agent statuses");
++    assert_eq!(state.hits.tabs, tabs);
++
++    for ((rect, _), (marker, label)) in tabs.iter().zip([
++        ("▶", "working"),
++        ("!", "blocked"),
++        ("✓", "done"),
++        (" ", "idle"),
++    ]) {
++        let start = (rect.y * after.width + rect.x) as usize;
++        let end = start + rect.width as usize;
++        let text = |frame: &FrameData| {
++            frame.cells[start..end]
++                .iter()
++                .map(|cell| cell.symbol.as_str())
++                .collect::<String>()
++        };
++        let mut expected = before.cells[start..end]
++            .iter()
++            .map(|cell| cell.symbol.as_str())
++            .collect::<Vec<_>>();
++        assert_eq!(expected[1], " ");
++        expected[1] = marker;
++        assert_eq!(text(&after), expected.concat());
++        assert!(text(&after).contains(label));
++    }
++}
++
++#[test]
+ fn tab_overflow_controls_scroll_the_client_owned_tab_bar() {
+     let mut snapshot = snapshot();
+     snapshot.tabs.extend((2..=8).map(|number| ClientShellTab {

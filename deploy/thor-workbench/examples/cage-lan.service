@@ -1,0 +1,11 @@
+[Unit]
+Description=Cage HTTPS workbench on the LAN
+After=cage-server.service
+
+[Service]
+ExecStart=%h/.local/lib/cage-launcher/cage-lan -config %h/.config/cage-launcher/lan.json
+Restart=on-failure
+RestartSec=2
+
+[Install]
+WantedBy=default.target

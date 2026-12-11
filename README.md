@@ -16,6 +16,8 @@
 
 </div>
 
+这个 fork 的 NixOS / Thor 工作台扩展见 [部署与维护说明](deploy/thor-workbench/README.md).
+
 ## 受够了 Anthropic
 
 作为一个只是想和 Claude 对话与合作的正常用户，受够了折腾各种 VPS，指纹浏览器，环境检测，面对封号的担惊受怕和财产损失。我们提出 **Claude Cage** 项目：**一个开箱即用的桌面程序，配置好自己的网络代理，集中管理隔离环境、时区语言和环境检查。**

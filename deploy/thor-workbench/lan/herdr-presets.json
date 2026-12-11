@@ -1,0 +1,137 @@
+[
+  {
+    "id": "herdr-rain",
+    "name": "雨庭精绘",
+    "group": "阅读",
+    "description": "纸燕飞过雨后的露台. 根据窗口像素选择精绘背景.",
+    "dark": {
+      "accent": "#efae82",
+      "surface": "#1a3438",
+      "ink": "#eef0df",
+      "contrast": 60,
+      "colors": {
+        "chrome": "#2a413f", "chromeDark": "#233b38", "sidebar": "#2b423c", "sidebarInk": "#e4e8d3",
+        "toolbar": "#283f3b", "toolbarInk": "#e1e9d9", "strong": "#fff0d4", "muted": "#b8cbb6",
+        "line": "#48635a", "input": "#233c3c", "button": "#e7ad84", "buttonInk": "#2b3029",
+        "accentInk": "#302d26", "focus": "#efae82", "link": "#afd9d4", "hover": "#374f45",
+        "selected": "#435c4b", "selection": "#526f66", "success": "#c1e3aa", "warning": "#f1c995",
+        "danger": "#ffbbab", "inactive": "#a0b4a6"
+      },
+      "terminal": {
+        "background": "#1a3438", "foreground": "#eef0df", "cursor": "#ffbd8c", "cursorAccent": "#1a3438",
+        "selectionBackground": "#526f66", "black": "#233a39", "red": "#f0a998", "green": "#b1cd96",
+        "yellow": "#edc58c", "blue": "#a5c4d8", "magenta": "#d7afd0", "cyan": "#9fcfc5", "white": "#dce5d5",
+        "brightBlack": "#9bb0a2", "brightRed": "#ffccba", "brightGreen": "#d8efbb", "brightYellow": "#f5dda4",
+        "brightBlue": "#bbd9e7", "brightMagenta": "#dfc1d6", "brightCyan": "#b9e5d6", "brightWhite": "#fff4da"
+      }
+    }
+  },
+  {
+    "id": "herdr-window",
+    "name": "窗边纸燕",
+    "group": "阅读",
+    "description": "橘发的大小姐看着指尖的纸燕, 拆开的信还握在手中.",
+    "dark": {
+      "accent": "#efae82",
+      "surface": "#192d2c",
+      "ink": "#eef0df",
+      "contrast": 60,
+      "colors": {
+        "chrome": "#2a413f", "chromeDark": "#233b38", "sidebar": "#2b423c", "sidebarInk": "#e4e8d3",
+        "toolbar": "#283f3b", "toolbarInk": "#e1e9d9", "strong": "#fff0d4", "muted": "#b8cbb6",
+        "line": "#48635a", "input": "#233c3c", "button": "#e7ad84", "buttonInk": "#2b3029",
+        "accentInk": "#302d26", "focus": "#efae82", "link": "#afd9d4", "hover": "#374f45",
+        "selected": "#435c4b", "selection": "#526f66", "success": "#c1e3aa", "warning": "#f1c995",
+        "danger": "#ffbbab", "inactive": "#a0b4a6"
+      },
+      "terminal": {
+        "background": "#192d2c", "foreground": "#eef0df", "cursor": "#ffbd8c", "cursorAccent": "#192d2c",
+        "selectionBackground": "#526f66", "black": "#233a39", "red": "#f0a998", "green": "#b1cd96",
+        "yellow": "#edc58c", "blue": "#a5c4d8", "magenta": "#d7afd0", "cyan": "#9fcfc5", "white": "#dce5d5",
+        "brightBlack": "#9bb0a2", "brightRed": "#ffccba", "brightGreen": "#d8efbb", "brightYellow": "#f5dda4",
+        "brightBlue": "#bbd9e7", "brightMagenta": "#dfc1d6", "brightCyan": "#b9e5d6", "brightWhite": "#fff4da"
+      }
+    }
+  },
+  {
+    "id": "herdr-night",
+    "name": "星灯小记",
+    "group": "阅读",
+    "description": "她抱着星图抬起头, 月光从观测室的穹顶照进来.",
+    "dark": {
+      "accent": "#efae82",
+      "surface": "#1d2436",
+      "ink": "#eef0df",
+      "contrast": 60,
+      "colors": {
+        "chrome": "#30364a", "chromeDark": "#242c40", "sidebar": "#2d3449", "sidebarInk": "#e4e8d3",
+        "toolbar": "#2b3246", "toolbarInk": "#e1e9d9", "strong": "#fff0d4", "muted": "#c2c6d9",
+        "line": "#525b74", "input": "#262e43", "button": "#e7ad84", "buttonInk": "#2b3029",
+        "accentInk": "#302d26", "focus": "#efae82", "link": "#afd9d4", "hover": "#3d435b",
+        "selected": "#454e68", "selection": "#53607b", "success": "#c1e3aa", "warning": "#f1c995",
+        "danger": "#ffbbab", "inactive": "#a5adc1"
+      },
+      "terminal": {
+        "background": "#1d2436", "foreground": "#eef0df", "cursor": "#ffbd8c", "cursorAccent": "#1d2436",
+        "selectionBackground": "#53607b", "black": "#252c40", "red": "#f0a998", "green": "#b1cd96",
+        "yellow": "#edc58c", "blue": "#a5c4d8", "magenta": "#d7afd0", "cyan": "#9fcfc5", "white": "#dce5d5",
+        "brightBlack": "#a9b1c7", "brightRed": "#ffccba", "brightGreen": "#d8efbb", "brightYellow": "#f5dda4",
+        "brightBlue": "#bbd9e7", "brightMagenta": "#dfc1d6", "brightCyan": "#b9e5d6", "brightWhite": "#fff4da"
+      }
+    }
+  },
+  {
+    "id": "herdr-rain-original",
+    "name": "雨庭来信",
+    "group": "阅读",
+    "description": "雨后露台和纸燕的原画版本.",
+    "dark": {
+      "accent": "#efae82",
+      "surface": "#1a3438",
+      "ink": "#eef0df",
+      "contrast": 60,
+      "colors": {
+        "chrome": "#2a413f", "chromeDark": "#233b38", "sidebar": "#2b423c", "sidebarInk": "#e4e8d3",
+        "toolbar": "#283f3b", "toolbarInk": "#e1e9d9", "strong": "#fff0d4", "muted": "#b8cbb6",
+        "line": "#48635a", "input": "#233c3c", "button": "#e7ad84", "buttonInk": "#2b3029",
+        "accentInk": "#302d26", "focus": "#efae82", "link": "#afd9d4", "hover": "#374f45",
+        "selected": "#435c4b", "selection": "#526f66", "success": "#c1e3aa", "warning": "#f1c995",
+        "danger": "#ffbbab", "inactive": "#a0b4a6"
+      },
+      "terminal": {
+        "background": "#1a3438", "foreground": "#eef0df", "cursor": "#ffbd8c", "cursorAccent": "#1a3438",
+        "selectionBackground": "#526f66", "black": "#233a39", "red": "#f0a998", "green": "#b1cd96",
+        "yellow": "#edc58c", "blue": "#a5c4d8", "magenta": "#d7afd0", "cyan": "#9fcfc5", "white": "#dce5d5",
+        "brightBlack": "#9bb0a2", "brightRed": "#ffccba", "brightGreen": "#d8efbb", "brightYellow": "#f5dda4",
+        "brightBlue": "#bbd9e7", "brightMagenta": "#dfc1d6", "brightCyan": "#b9e5d6", "brightWhite": "#fff4da"
+      }
+    }
+  },
+  {
+    "id": "herdr-amber",
+    "name": "琥珀夜读",
+    "group": "阅读",
+    "description": "琥珀色的夜灯映着书页, Claude 大小姐在书房里翻书.",
+    "dark": {
+      "accent": "#efac76",
+      "surface": "#352826",
+      "ink": "#f1e1ce",
+      "contrast": 60,
+      "colors": {
+        "chrome": "#40302c", "chromeDark": "#342623", "sidebar": "#40312e", "sidebarInk": "#eddbc7",
+        "toolbar": "#382a28", "toolbarInk": "#efddc8", "strong": "#ffe7ca", "muted": "#c9b09a",
+        "line": "#695045", "input": "#3a2b27", "button": "#ebb27f", "buttonInk": "#40251b",
+        "accentInk": "#39241c", "focus": "#efac76", "link": "#bed6ce", "hover": "#523d34",
+        "selected": "#63473b", "selection": "#765647", "success": "#bcd7a8", "warning": "#edc48d",
+        "danger": "#f3ae9c", "inactive": "#b79e8d"
+      },
+      "terminal": {
+        "background": "#352826", "foreground": "#f1e1ce", "cursor": "#ffc48c", "cursorAccent": "#352826",
+        "selectionBackground": "#765647", "black": "#3a2b28", "red": "#eca68f", "green": "#bcd7a8",
+        "yellow": "#edc08c", "blue": "#a9c5d4", "magenta": "#d3acc5", "cyan": "#a6c9bf", "white": "#e5d4bf",
+        "brightBlack": "#b49c8a", "brightRed": "#ffc7b9", "brightGreen": "#d7e9c1", "brightYellow": "#ffe1a9",
+        "brightBlue": "#bfdbe3", "brightMagenta": "#e0b6db", "brightCyan": "#c1dfd6", "brightWhite": "#fff0d8"
+      }
+    }
+  }
+]

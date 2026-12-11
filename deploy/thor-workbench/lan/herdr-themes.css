@@ -1,0 +1,215 @@
+:root:is([data-cage-preset="herdr-rain"], [data-cage-preset="herdr-rain-original"], [data-cage-preset="herdr-window"], [data-cage-preset="herdr-night"]) {
+  --herdr-wash: 26 52 56;
+  --herdr-lilac: #dfc1d6;
+  --herdr-teal: #afd9d4;
+}
+
+:root[data-cage-preset="herdr-rain"] {
+  --herdr-art: url("/cage-lan/herdr-rain-refined-v2.webp");
+}
+:root[data-cage-preset="herdr-rain-original"] {
+  --herdr-art: url("/cage-lan/herdr-rain.webp");
+}
+:root[data-cage-preset="herdr-window"] {
+  --herdr-art: url("/cage-lan/herdr-window-room-v2.webp");
+  --herdr-figure: url("/cage-lan/herdr-window-figure-v2.webp");
+  --herdr-lids: url("/cage-lan/herdr-window-lids-v2.webp");
+  --herdr-wash: 25 45 44;
+}
+:root[data-cage-preset="herdr-night"] {
+  --herdr-art: url("/cage-lan/herdr-night-room-v2.webp");
+  --herdr-figure: url("/cage-lan/herdr-night-figure-v2.webp");
+  --herdr-lids: url("/cage-lan/herdr-night-lids-v2.webp");
+  --herdr-wash: 29 36 54;
+}
+
+:root[data-cage-preset="herdr-amber"] {
+  --herdr-art: url("/cage-lan/herdr-amber.webp");
+  --herdr-wash: 53 40 38;
+  --herdr-lilac: #e0b6db;
+  --herdr-teal: #a6c9bf;
+}
+
+:is([data-cage-preset="herdr-rain"], [data-cage-preset="herdr-rain-original"], [data-cage-preset="herdr-amber"], [data-cage-preset="herdr-window"], [data-cage-preset="herdr-night"]) .terminal-host[data-cage-herdr] {
+  --herdr-glaze: linear-gradient(90deg,
+    rgb(var(--herdr-wash) / .99) 0%, rgb(var(--herdr-wash) / .92) 32%,
+    rgb(var(--herdr-wash) / .78) 46%, rgb(var(--herdr-wash) / .22) 70%,
+    rgb(var(--herdr-wash) / .13) 100%);
+  background-color: var(--paper);
+  background-image: var(--herdr-glaze), var(--herdr-art);
+  background-size: cover;
+  background-repeat: no-repeat;
+  background-position: right center;
+
+  :is(.xterm, .xterm-viewport, .xterm-screen, .xterm-scrollable-element) {
+    background-color: transparent !important;
+  }
+
+  .xterm-rows {
+    text-shadow: 0 1px 2px #101614, 0 0 3px #141c1a;
+  }
+
+  /* The composer can arrive after the message in a separate terminal frame. */
+  .xterm-rows > div:has(~ [data-herdr-composer-rule] ~ [data-herdr-composer-rule])
+    > [data-herdr-message-padding]:not(.xterm-decoration-top, .xterm-cursor) {
+    background-color: transparent !important;
+  }
+
+  /* Herdr 0.9.5 draws its own controls with Catppuccin true colors. Keep other
+     applications' ANSI backgrounds, xterm selection, and cursor painting intact. */
+  .xterm-rows span:not(.xterm-cursor, .xterm-decoration-top) {
+    /* A persistent Herdr pane can replay its previous default background as
+       literal RGB after another viewer reports different terminal colors. */
+    &:is([style*="background-color:#000000"], [style*="background-color: rgb(0, 0, 0)"],
+         [style*="background-color:#1f1f1f"], [style*="background-color: rgb(31, 31, 31)"],
+         [style*="background-color:#1a3438"], [style*="background-color: rgb(26, 52, 56)"],
+         [style*="background-color:#352826"], [style*="background-color: rgb(53, 40, 38)"],
+         [style*="background-color:#192d2c"], [style*="background-color: rgb(25, 45, 44)"],
+         [style*="background-color:#1d2436"], [style*="background-color: rgb(29, 36, 54)"]) {
+      background-color: transparent !important;
+    }
+    &[style*="background-color:#181825"] { background-color: var(--chrome) !important; }
+    &[style*="background-color:#1e1e2e"] { background-color: var(--selected) !important; }
+    &[style*="background-color:#313244"] { background-color: var(--selection) !important; }
+    &[style*="background-color:#45475a"] { background-color: var(--line) !important; }
+    &[style*="background-color:#89b4fa"] { background-color: var(--accent) !important; }
+    &:is([style^="color:#89b4fa"], [style*=";color:#89b4fa"]) { color: var(--accent) !important; }
+    &:is([style^="color:#cdd6f4"], [style*=";color:#cdd6f4"]) { color: var(--ink) !important; }
+    &:is([style^="color:#a6adc8"], [style*=";color:#a6adc8"]) { color: var(--muted) !important; }
+    &:is([style^="color:#7f849c"], [style*=";color:#7f849c"],
+         [style^="color:#6c7086"], [style*=";color:#6c7086"]) { color: var(--inactive) !important; }
+    &:is([style^="color:#a6e3a1"], [style*=";color:#a6e3a1"]) { color: var(--success) !important; }
+    &:is([style^="color:#f9e2af"], [style*=";color:#f9e2af"]) { color: var(--warning) !important; }
+    &:is([style^="color:#f38ba8"], [style*=";color:#f38ba8"]) { color: var(--danger) !important; }
+    &:is([style^="color:#cba6f7"], [style*=";color:#cba6f7"]) { color: var(--herdr-lilac) !important; }
+    &:is([style^="color:#94e2d5"], [style*=";color:#94e2d5"]) { color: var(--herdr-teal) !important; }
+    &:is([style^="color:#fab387"], [style*=";color:#fab387"]) { color: var(--accent) !important; }
+    &:is([style^="color:#181825"], [style*=";color:#181825"]) { color: var(--accent-ink) !important; text-shadow: none; }
+  }
+}
+
+:root[data-cage-preset="herdr-rain"] .terminal-host[data-cage-herdr] {
+  background-size: cover, var(--herdr-rain-size, cover);
+}
+:root[data-cage-preset="herdr-rain"] .terminal-host[data-cage-herdr][data-herdr-large] {
+  --herdr-art: url("/cage-lan/herdr-rain-large-v2.webp");
+}
+
+:root:is([data-cage-preset="herdr-window"], [data-cage-preset="herdr-night"]) .terminal-host[data-cage-herdr] {
+  --herdr-glaze: linear-gradient(90deg, rgb(var(--herdr-wash) / .96), rgb(var(--herdr-wash) / .90) 33%,
+    rgb(var(--herdr-wash) / .58) 53%, rgb(var(--herdr-wash) / .12) 79%, rgb(var(--herdr-wash) / .12));
+  --herdr-foot: linear-gradient(0deg, rgb(18 30 33 / .83), rgb(18 30 33 / .35) 4%, transparent 12%);
+  background-image: var(--herdr-foot), var(--herdr-eye-frame, none), var(--herdr-figure), var(--herdr-glaze), var(--herdr-art);
+  background-size: 100% 100%, var(--herdr-eye-size, 0px 0px), var(--herdr-figure-width, 0px) auto, cover, cover;
+  background-position: center, right var(--herdr-eye-right, 0px) bottom var(--herdr-eye-bottom, 0px),
+    right var(--herdr-figure-right, 0px) bottom 0px, center, right center;
+}
+:root[data-cage-preset="herdr-night"] .terminal-host[data-cage-herdr] {
+  --herdr-glaze: linear-gradient(90deg, rgb(var(--herdr-wash) / .96), rgb(var(--herdr-wash) / .9) 34%,
+    rgb(var(--herdr-wash) / .60) 54%, rgb(var(--herdr-wash) / .1) 80%, rgb(var(--herdr-wash) / .12));
+}
+:root:is([data-cage-preset="herdr-window"], [data-cage-preset="herdr-night"]) .terminal-host[data-cage-herdr][data-herdr-blink] {
+  --herdr-eye-frame: var(--herdr-lids);
+}
+:root:is([data-cage-preset="herdr-window"], [data-cage-preset="herdr-night"], [data-cage-preset="herdr-rain"])
+  .terminal-host[data-cage-herdr] .xterm-rows > div:has(~ [data-herdr-composer-rule] ~ [data-herdr-composer-rule])
+  > [data-herdr-sent-cell]:not(.xterm-decoration-top, .xterm-cursor) {
+  background-color: transparent !important;
+}
+
+@media (max-width: 760px) {
+  :root:is([data-cage-preset="herdr-window"], [data-cage-preset="herdr-night"]) .terminal-host[data-cage-herdr] {
+    --herdr-foot: linear-gradient(0deg, rgb(18 30 33 / .92), transparent 19%);
+  }
+  .terminal-host[data-cage-herdr] {
+    --herdr-glaze: linear-gradient(90deg, rgb(var(--herdr-wash) / .95) 0%,
+      rgb(var(--herdr-wash) / .78) 48%, rgb(var(--herdr-wash) / .42) 100%) !important;
+  }
+}
+
+/* Terminal cells still own clicks and keyboard input. This layer only paints the marks. */
+.cage-herdr-agent-tabs {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  pointer-events: none;
+  z-index: 5;
+}
+.cage-herdr-agent-tab {
+  position: absolute;
+  display: grid;
+  place-items: center;
+  container-type: size;
+  --agent-color: #d0b39d;
+}
+.cage-herdr-agent-mark {
+  width: min(84cqh, 92cqw);
+  height: min(84cqh, 92cqw);
+  position: relative;
+  border-radius: 27%;
+  color: var(--agent-color);
+}
+.cage-herdr-agent-mark::before {
+  content: "";
+  position: absolute;
+  inset: 15%;
+  border-radius: 26%;
+  background: var(--agent-color);
+  background-position: center;
+  background-size: contain;
+  background-repeat: no-repeat;
+}
+.cage-herdr-agent-tab[data-program="claude"] { --agent-color: #ed9a76; }
+.cage-herdr-agent-tab[data-program="claude"] .cage-herdr-agent-mark::before {
+  background-color: transparent;
+  background-image: url("/cage-lan/claude.svg");
+}
+.cage-herdr-agent-tab[data-program="codex"] { --agent-color: #b0a8ff; }
+.cage-herdr-agent-tab[data-program="codex"] .cage-herdr-agent-mark::before {
+  background-color: transparent;
+  background-image: url("/cage-lan/codex.svg");
+}
+.cage-herdr-agent-tab[data-program="shell"] .cage-herdr-agent-mark::before {
+  background: transparent;
+  border: 1px solid;
+  border-radius: 20%;
+  opacity: .55;
+  clip-path: polygon(0 0, 100% 0, 100% 100%, 0 100%, 0 45%, 27% 45%, 27% 15%, 0 15%);
+}
+.cage-herdr-agent-tab[data-status="working"] .cage-herdr-agent-mark::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: 50%;
+  border: 1px solid color-mix(in srgb, currentColor 24%, transparent);
+  border-right-color: currentColor;
+  animation: cage-herdr-orbit 2.5s linear infinite;
+}
+.cage-herdr-agent-tab[data-status="blocked"] .cage-herdr-agent-mark {
+  background: #3b3024;
+}
+.cage-herdr-agent-tab[data-status="done"] .cage-herdr-agent-mark {
+  background: #29372d;
+}
+.cage-herdr-agent-tab:is([data-status="blocked"], [data-status="done"]) .cage-herdr-agent-mark::after {
+  content: "";
+  position: absolute;
+  width: 34%;
+  height: 34%;
+  right: -5%;
+  bottom: 0;
+}
+.cage-herdr-agent-tab[data-status="blocked"] .cage-herdr-agent-mark::after {
+  background: linear-gradient(to right, #eabe75 36%, transparent 36% 64%, #eabe75 64%);
+}
+.cage-herdr-agent-tab[data-status="done"] .cage-herdr-agent-mark::after {
+  width: 38%;
+  height: 20%;
+  border: solid #a3c7a1;
+  border-width: 0 0 1px 1px;
+  transform: rotate(-45deg);
+}
+@keyframes cage-herdr-orbit { to { transform: rotate(1turn); } }
+@media (prefers-reduced-motion: reduce) {
+  .cage-herdr-agent-tab[data-status="working"] .cage-herdr-agent-mark::after { animation: none; }
+}

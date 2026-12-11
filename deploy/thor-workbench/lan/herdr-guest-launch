@@ -1,0 +1,20 @@
+#!/bin/bash
+
+binary="$HOME/.local/lib/cage-herdr/herdr"
+tty_name=${SSH_TTY#/dev/pts/}
+if [[ ${CAGE_WORKBENCH:-} != 1 || ! -t 0 || ! -t 1 || ! /proc/$$/fd/0 -ef $SSH_TTY || ! $tty_name =~ ^[0-9]+$ ]]; then
+  exec "$binary" "$@"
+fi
+case "${1:-}" in
+  ""|--session|-s|--session=*) ;;
+  session) [[ ${2:-} == attach ]] || exec "$binary" "$@" ;;
+  *) exec "$binary" "$@" ;;
+esac
+client="$HOME/.local/lib/cage-herdr/workbench/herdr"
+[[ ! -x $client ]] || binary=$client
+read -r token < /proc/sys/kernel/random/uuid
+printf '\033]777;cage-herdr;start;%s;%s\007' "$tty_name" "$token"
+CAGE_HERDR_VIEW_ID="$token" "$binary" "$@"
+result=$?
+printf '\033]777;cage-herdr;stop;%s;%s\007' "$tty_name" "$token"
+exit "$result"

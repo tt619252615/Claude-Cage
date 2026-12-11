@@ -1,0 +1,97 @@
+package main
+
+import (
+	"bytes"
+	_ "embed"
+	"encoding/json"
+	"fmt"
+	"io"
+	"net/http"
+	"strconv"
+)
+
+// This xterm adapter matches Cage 0.1.8, build 9a35a1452cc8.
+const terminalBundlePath = "/assets/main-DM5oVoQf.js"
+const terminalInputBinding = "y.onData(e=>{n?re(e):g(()=>re(e)).catch(()=>{})});"
+const terminalHistoryBinding = "N=!0,y.write(new Uint8Array(e.data),()=>{N=!1})"
+const terminalSocketBinding = "D.binaryType=`arraybuffer`,h.current=D;"
+const presetListStart = "Vn=[{id:`codex`"
+const appearanceBinding = "e.dataset.theme=_,e.dataset.translucent="
+const trueColorBackground = "this._addStyle(h,`background-color:#${Hs((se>>>0).toString(16),`0`,6)}`);break;"
+const nativeRowPaint = "if(!t||!l)break;t.replaceChildren(...this._rowFactory.createRow(l,e,"
+
+//go:embed herdr-presets.json
+var herdrPresets []byte
+
+//go:embed terminal-replies.js
+var terminalRepliesJS string
+
+//go:embed terminal-history.js
+var terminalHistoryJS string
+
+//go:embed herdr-layout.js
+var herdrLayoutJS string
+
+//go:embed herdr-agent-tabs.js
+var herdrAgentTabsJS string
+
+//go:embed herdr-message-padding.js
+var herdrMessagePaddingJS string
+
+//go:embed herdr-sent-row.js
+var herdrSentRowJS string
+
+//go:embed herdr-artwork.js
+var herdrArtworkJS string
+
+func patchTerminalBundle(r *http.Response) error {
+	if r.StatusCode != http.StatusOK || r.Request.Method != http.MethodGet {
+		return nil
+	}
+	defer r.Body.Close()
+	const maxBundle = 8 << 20
+	body, err := io.ReadAll(io.LimitReader(r.Body, maxBundle+1))
+	if err != nil {
+		return err
+	}
+	if len(body) > maxBundle || bytes.Count(body, []byte(terminalInputBinding)) != 1 ||
+		bytes.Count(body, []byte(terminalHistoryBinding)) != 1 || bytes.Count(body, []byte(terminalSocketBinding)) != 1 ||
+		bytes.Count(body, []byte(presetListStart)) != 1 || bytes.Count(body, []byte(appearanceBinding)) != 1 {
+		return fmt.Errorf("unexpected Cage terminal bundle")
+	}
+	var presets bytes.Buffer
+	if err := json.Compact(&presets, herdrPresets); err != nil {
+		return fmt.Errorf("invalid Herdr appearance presets: %w", err)
+	}
+	body = bytes.Replace(body, []byte(presetListStart), []byte("Vn=[..."+presets.String()+",{id:`codex`"), 1)
+	body = bytes.Replace(body, []byte(appearanceBinding), []byte("e.dataset.cagePreset=v.preset,"+appearanceBinding), 1)
+	// An unfamiliar renderer keeps its own paint. This cosmetic hook is optional.
+	if bytes.Count(body, []byte(trueColorBackground)) == 1 && bytes.Count(body, []byte(nativeRowPaint)) == 1 {
+		markPadding := "se===0x373737&&!N&&!te&&!re&&!P&&(" + herdrMessagePaddingJS +
+			")(e,k,this._coreService._bufferService?.cols)&&h.setAttribute('data-herdr-message-padding',''),"
+		markSent := "se===0x373737&&!N&&!te&&!re&&!P&&this.cageHerdrSent?.line===e&&k>=this.cageHerdrSent.start&&k<this.cageHerdrSent.end&&h.setAttribute('data-herdr-sent-cell',''),"
+		body = bytes.Replace(body, []byte(trueColorBackground), []byte(markPadding+markSent+trueColorBackground), 1)
+		// Claude's right-hand pane paints both composer rules with gray box-drawing cells.
+		markRule := "let cageCols=Math.min(l.length,this._bufferService.cols);" +
+			"t.toggleAttribute('data-herdr-composer-rule',cageCols>=10&&l.getCodePoint(cageCols-3)===0x2500&&" +
+			"l.getCodePoint(cageCols-9)===0x2500&&l.getFg(cageCols-3)===0x03888888);"
+		sentRow := "this._rowFactory.cageHerdrSent=(" + herdrSentRowJS + ")(n.lines,e,cageCols);"
+		body = bytes.Replace(body, []byte(nativeRowPaint), []byte("if(!t||!l)break;"+markRule+sentRow+"t.replaceChildren(...this._rowFactory.createRow(l,e,"), 1)
+	}
+	// Keep Cage's existing paste and regular input paths for delivery.
+	handler := "y.onData((" + terminalRepliesJS + ")(D,()=>N,e=>{n?re(e):g(()=>re(e)).catch(()=>{})}));"
+	body = bytes.Replace(body, []byte(terminalInputBinding), []byte(handler), 1)
+	setup := terminalSocketBinding + "let cageHerdr=(" + herdrLayoutJS + ")(y,b,d.current,D,e.id,()=>N,()=>M());" +
+		"(" + herdrAgentTabsJS + ")(y,d.current,D,cageHerdr);" +
+		"(" + herdrArtworkJS + ")(d.current,D);"
+	body = bytes.Replace(body, []byte(terminalSocketBinding), []byte(setup), 1)
+	history := "N=!0,(" + terminalHistoryJS + ")(y,e.data,()=>{N=!1,cageHerdr.historyFinished()},d.current,D,()=>T.current&&E.current,cageHerdr.active?cageHerdr.id:null)"
+	body = bytes.Replace(body, []byte(terminalHistoryBinding), []byte(history), 1)
+	r.Body = io.NopCloser(bytes.NewReader(body))
+	r.ContentLength = int64(len(body))
+	r.Header.Set("Content-Length", strconv.Itoa(len(body)))
+	r.Header.Set("Cache-Control", "no-store")
+	r.Header.Del("ETag")
+	r.Header.Del("Last-Modified")
+	return nil
+}

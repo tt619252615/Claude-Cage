@@ -1,0 +1,56 @@
+# Thor 上的 Cage 工作台
+
+这套部署以 Claude-Cage 0.1.8 (9a35a1452cc8) 为基线. 标准 Cage 后端继续监听回环地址, 由独立 HTTPS 入口接入局域网. Herdr 0.9.5 继续管理终端和 Agent, 网页只负责渲染标签的图标与动效.
+
+## 1. 先搭好原版 Cage
+
+用 [Cage 云端部署](../cloud/README.md) 在 Linux x86_64 准备 rootless 容器和 Cage 后端. NixOS 可参考同目录单元的依赖, 用本机实际的软件路径补齐 PATH. 先完成 Cage 自己的账号、网络出口和客机初始化, 验证原工作台可用.
+
+不要把当前主机的整个 HOME 交给客机. 只共享项目目录和明确要用的网络盘子目录. 代理链、Nix 缓存地址、SSH 配置、证书和凭据由部署者单独配置. 这套外观不会修改 Cage 客机的出口或复用 Claude 订阅作为 API.
+
+## 2. 启用 HTTPS 局域网入口
+
+在宿主安装 Go 1.26、jq 和 OpenSSH. 将 examples/lan.json 复制到 ~/.config/cage-launcher/lan.json, 把示例地址和网段改成自己的. 监听地址必须是宿主的私有 IPv4, 且包含在所允许的网段内.
+
+```sh
+install -d -m 700 ~/.config/cage-launcher
+install -m 600 deploy/thor-workbench/examples/lan.json ~/.config/cage-launcher/lan.json
+# Edit listen and allow_cidrs before continuing.
+bash deploy/thor-workbench/lan/install.sh
+systemctl --user enable --now cage-lan.service
+cage-lan-entry
+```
+
+用另一台已放行设备打开打印的完整链接. 请私下传递一次性票据, 首次校验证书指纹. 用户接入仍需 Cage 自身的工作台票据和账户. 不需要改路由器的公网端口映射. 已有入口更新后只重启 cage-lan.service, 不必停 Cage 后端和容器.
+
+## 3. 加上 Herdr 标签图标
+
+1. 下载 Herdr 0.9.5 正式发行二进制, 核对官方校验值, 放入客机的 ~/.local/lib/cage-herdr/herdr. 已安装同版本可直接沿用.
+2. 在宿主准备 [Herdr v0.9.5 源码](https://github.com/herdrdev/herdr/tree/v0.9.5). 在源码根目录运行 `patch -p1 < /path/to/deploy/thor-workbench/herdr/tab-agent-status.patch`.
+3. 用 Rust、Cargo 和 Zig 0.16.0 构建. 参照 Herdr 的 Linux 发行流水线使用 x86_64-unknown-linux-musl 静态目标, 或用与客机兼容的 glibc 工具链. 例如为 musl 目标准备 rust-std 和 musl-gcc 后, 用 `CARGO_TARGET_X86_64_UNKNOWN_LINUX_MUSL_LINKER=musl-gcc cargo build --offline --locked --release --bin herdr --target x86_64-unknown-linux-musl`. 第一次构建前应先获取 Cargo 锁定依赖和 Zig vendored libghostty-vt 依赖, 或省略 --offline. 在 Thor 完成编译, 不在 Cage 内构建.
+4. 将编译出的二进制、herdr/install-guest.sh 和 lan/herdr-guest-launch 传入客机. 在客机运行 `bash install-guest.sh /path/to/patched-herdr /path/to/herdr-guest-launch`. 原版保留, 网页交互会话下次连接才使用新客户端.
+5. 刷新工作台. 在现有 Herdr 界面按 Ctrl+B, 松开再按 q, 回到 shell 后执行 `herdr`. 这只替换前端界面, 不会停止后端或 Claude 会话.
+
+网页使用 Claude Code 和 Codex 的程序图标. 正在运行显示小动环, 等待操作显示琥珀角标, 完成显示绿色角标直到下一轮. 多 Agent 标签优先显示等待操作, 其次正在运行, 然后已完成. 浏览器要求减少动态效果时不转动. 不支持网页适配的终端仍显示文本状态.
+
+实际 Cage 工作台的标签栏, 使用隔离终端和模拟 Agent 状态验收.
+
+![Claude Code 运行及等待, Codex 已完成](examples/verified-tabs.png)
+
+## 4. 本机扩展怎么接
+
+- Nix 构建、flake 求值、项目预览和 Playwright 放在宿主, 与客机共享对应项目路径. 客机保留编辑与 Agent 终端, 不需要为构建复制宿主 SSH 私钥.
+- 预览和二进制缓存使用按需配置的本机服务或定向 SSH 转发. 工作台 HTTPS 入口不会自动公开任意服务端口.
+- 网页翻译面板是可选项. 宿主按 web_translation.go 的输入格式配置本地翻译服务后才启用, 独立令牌只保存在主机. 没有配置可照常使用 Cage 和 Herdr.
+
+这里只发布可复用的入口代码、外观和安装说明. 当前机器的容器数据、账户会话、代理订阅、密钥、私有项目、SSH 主机表、翻译服务配置和局域网映射不属于这个 fork.
+
+## 验证与回滚
+
+```sh
+cd deploy/thor-workbench/lan
+CGO_ENABLED=0 go test ./...
+node --test *.test.cjs
+```
+
+升级 Cage 后需要核查 terminal_bundle.go 里的资产路径和补丁锚点. 有差异时不能把这个 Go 二进制当作新版本兼容层. 只想去掉网页动效时可移走客机的 workbench/herdr, 下次附着自动用原版. 要撤掉局域网扩展可停止 cage-lan.service, 回到 Cage 自带的工作台入口.

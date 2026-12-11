@@ -1,0 +1,100 @@
+package main
+
+import (
+	"bytes"
+	"encoding/json"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+)
+
+func TestHerdrPresetsAndArtwork(t *testing.T) {
+	var presets []struct {
+		ID   string
+		Dark struct {
+			Surface  string
+			Terminal map[string]string
+		}
+	}
+	wallpapers := map[string]string{
+		"herdr-rain": "herdr-rain-refined-v2", "herdr-rain-original": "herdr-rain", "herdr-amber": "herdr-amber",
+		"herdr-window": "herdr-window-room-v2", "herdr-night": "herdr-night-room-v2",
+	}
+	if err := json.Unmarshal(herdrPresets, &presets); err != nil || len(presets) != len(wallpapers) {
+		t.Fatalf("invalid Herdr presets: %v", err)
+	}
+	h := testHandler(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		t.Errorf("unexpected upstream request for %s", r.URL.Path)
+	}))
+	for _, p := range presets {
+		if p.Dark.Surface != p.Dark.Terminal["background"] || len(p.Dark.Terminal) != 21 {
+			t.Errorf("%s does not define a complete terminal palette", p.ID)
+		}
+		name, found := wallpapers[p.ID]
+		if !found {
+			t.Fatalf("unknown or duplicate preset %s", p.ID)
+		}
+		delete(wallpapers, p.ID)
+		path := "/cage-lan/" + name + ".webp"
+		if !bytes.Contains(herdrThemeCSS, []byte(path)) {
+			t.Errorf("missing wallpaper rule for %s", p.ID)
+		}
+	}
+	names, err := herdrImages.ReadDir(".")
+	if err != nil || len(names) != 10 {
+		t.Fatalf("missing embedded artwork files: %v", err)
+	}
+	for _, name := range names {
+		path := "/cage-lan/" + name.Name()
+		if !bytes.Contains(herdrThemeCSS, []byte(path)) {
+			t.Errorf("unused artwork %s", path)
+		}
+		r := httptest.NewRequest("GET", "https://"+testConfig.Listen+path, nil)
+		r.RemoteAddr = "192.168.50.25:50000"
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, r)
+		b := w.Body.Bytes()
+		if w.Code != 200 || w.Header().Get("Content-Type") != "image/webp" || len(b) < 12 || string(b[8:12]) != "WEBP" {
+			t.Errorf("invalid wallpaper response for %s", path)
+		}
+	}
+}
+
+func TestHerdrAppearanceHookRequiresKnownBundle(t *testing.T) {
+	for _, presetHook := range []string{presetListStart, "", presetListStart + presetListStart} {
+		raw := strings.Join([]string{terminalInputBinding, terminalHistoryBinding, terminalSocketBinding, presetHook, appearanceBinding}, "\n")
+		r := &http.Response{StatusCode: 200, Header: http.Header{}, Body: io.NopCloser(strings.NewReader(raw)), Request: httptest.NewRequest("GET", terminalBundlePath, nil)}
+		err := patchTerminalBundle(r)
+		if presetHook != presetListStart {
+			if err == nil {
+				t.Fatal("accepted missing or ambiguous preset binding")
+			}
+			continue
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+		body, err := io.ReadAll(r.Body)
+		if err != nil || !bytes.Contains(body, []byte("e.dataset.cagePreset=v.preset")) || !bytes.Contains(body, []byte(`"id":"herdr-window"`)) || !bytes.Contains(body, []byte(`"id":"herdr-night"`)) || !bytes.Contains(body, []byte("function cageHerdrArtwork(")) {
+			t.Fatal("bundle did not expose native appearance presets and artwork")
+		}
+	}
+}
+
+func TestMessagePaddingFallsBackToNativePaint(t *testing.T) {
+	bindings := []string{terminalInputBinding, terminalHistoryBinding, terminalSocketBinding, presetListStart, appearanceBinding, nativeRowPaint}
+	for _, count := range []int{0, 1, 2} {
+		raw := strings.Join(bindings, "\n") + strings.Repeat(trueColorBackground, count)
+		r := &http.Response{StatusCode: http.StatusOK, Header: http.Header{}, Body: io.NopCloser(strings.NewReader(raw)), Request: httptest.NewRequest("GET", terminalBundlePath, nil)}
+		if err := patchTerminalBundle(r); err != nil {
+			t.Fatal(err)
+		}
+		body, err := io.ReadAll(r.Body)
+		if err != nil || bytes.Contains(body, []byte("data-herdr-message-padding")) != (count == 1) ||
+			bytes.Count(body, []byte(trueColorBackground)) != count {
+			t.Errorf("unexpected paint adapter for %d matching render hooks", count)
+		}
+	}
+}
