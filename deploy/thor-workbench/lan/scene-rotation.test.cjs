@@ -1,0 +1,121 @@
+const assert = require("node:assert/strict");
+const fs = require("node:fs");
+const test = require("node:test");
+const vm = require("node:vm");
+
+const source = ["scene-gallery.js", "scene-rotation.js"]
+  .map(file => fs.readFileSync(__dirname + "/" + file, "utf8")).join("\n");
+const scenes = [...require("./herdr-presets.json"), ...require("./scene-library.json")];
+const options = { enabled: true, minutes: 5, scope: "role" };
+
+function setup() {
+  const store = new Map();
+  const window = new EventTarget();
+  const document = Object.assign(new EventTarget(), {
+    hidden: false, hasFocus: () => !document.hidden, querySelector: () => null,
+  });
+  let tick, now = 0;
+  const context = {
+    window, document, performance: { now: () => now },
+    localStorage: { getItem: k => store.get(k), setItem: (k,v) => store.set(k,v) },
+    setInterval(fn) { tick = fn; }, clearInterval() { tick = undefined; },
+  };
+  vm.runInNewContext(source, context);
+  return {
+    ...context, store, clock(ms) { now += ms; tick?.(); },
+    mount(user = "a", id = "herdr-gpt") {
+      const session = context.createSceneRotation(scenes, user);
+      session.detach = session.attach(id, () => {});
+      return session;
+    },
+  };
+}
+
+test("rotation stays in the requested character and exhausts each pool without repeats", () => {
+  for (const scope of ["role", "all"]) {
+    const session = setup().mount();
+    session.configure({ ...options, scope });
+    const seen = new Set([session.current]);
+    const size = scope === "role" ? 20 : 120;
+    for (let i = 1; i < size; i++) {
+      session.advance(300000);
+      if (scope === "role") assert.match(session.current, /^herdr-gpt/);
+      assert.ok(!seen.has(session.current));
+      seen.add(session.current);
+    }
+    const last = session.current;
+    session.advance(300000);
+    assert.notEqual(session.current, last);
+  }
+});
+
+test("progress resumes for the same user, manual changes reset it, and disabling restores the saved theme", () => {
+  const env = setup();
+  const first = env.mount();
+  assert.equal(first.config.enabled, false);
+  first.configure(options);
+  first.advance(280000);
+  first.detach();
+  const second = env.mount();
+  assert.equal(env.mount("b").config.enabled, false);
+  second.advance(20000);
+  assert.notEqual(second.current, "herdr-gpt");
+  second.configure(options, "herdr-snow");
+  second.advance(300000);
+  assert.equal(scenes.find(x => x.id === second.current).companion, undefined);
+  second.configure({ ...options, enabled: false });
+  second.advance(300000);
+  assert.equal(second.current, "herdr-snow");
+  second.detach();
+  assert.equal(env.mount("a", "herdr-snow").config.enabled, false);
+});
+
+test("elapsed time excludes idle, background, gallery and suspended intervals", () => {
+  const env = setup();
+  const session = env.mount();
+  session.configure(options);
+  const stop = env.trackSceneTime(session);
+  const seconds = count => { for (let i = 0; i < count; i++) env.clock(1000); };
+  seconds(600);
+  assert.equal(session.current, "herdr-gpt");
+  env.document.hidden = true;
+  env.document.dispatchEvent(new Event("visibilitychange"));
+  seconds(600);
+  env.document.hidden = false;
+  env.document.dispatchEvent(new Event("visibilitychange"));
+  env.clock(600000);
+  env.window.dispatchEvent(new Event("pointerdown"));
+  env.document.querySelector = () => ({});
+  seconds(65);
+  env.document.querySelector = () => null;
+  env.window.dispatchEvent(new Event("keydown"));
+  seconds(119);
+  assert.equal(session.current, "herdr-gpt");
+  seconds(1);
+  assert.notEqual(session.current, "herdr-gpt");
+  stop();
+  session.detach();
+});
+
+test("storage sync applies another tab's preference, corrupt data is ignored", () => {
+  const env = setup(), a = env.mount(), b = env.mount();
+  a.configure(options);
+  const key = [...env.store.keys()][0];
+  const sync = () => env.window.dispatchEvent(Object.assign(new Event("storage"), { key }));
+  sync();
+  assert.equal(b.config.enabled, true);
+  env.store.set(key, "bad data");
+  sync();
+  assert.equal(b.config.enabled, false);
+});
+
+test("shuffle and rotation prefer a new style and tone while alternatives remain", () => {
+  const { pickContrastingScene } = setup();
+  for (const scene of scenes) {
+    const pool = scenes.filter(item => item.companion === scene.companion && item !== scene);
+    const next = pickContrastingScene(pool, scene);
+    assert.notEqual(next.artStyle, scene.artStyle);
+    assert.notEqual(next.tone, scene.tone);
+  }
+  assert.equal(pickContrastingScene([scenes[0]], scenes[1]), scenes[0]);
+});

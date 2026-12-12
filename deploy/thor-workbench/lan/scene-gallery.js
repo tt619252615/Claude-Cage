@@ -1,9 +1,16 @@
+function pickContrastingScene(pool, previous) {
+  const contrasting = pool.filter(item => item.artStyle !== previous.artStyle && item.tone !== previous.tone);
+  const choices = contrasting.length ? contrasting : pool;
+  return choices[Math.floor(Math.random() * choices.length)];
+}
+
 // Mounted once in Cage's sidebar. The preview never writes to the appearance store.
 function CageSceneGallery() {
   const h = B.createElement;
-  const { theme, loading, saving, update, retry } = ur();
+  const { theme, loading, saving, update, retry, rotation } = ur();
   const [selected, select] = B.useState(null);
   const [character, setCharacter] = B.useState("");
+  const [draft, setDraft] = B.useState(null);
   const [failed, setFailed] = B.useState(false);
   const dialog = B.useRef(null);
   const trigger = B.useRef(null);
@@ -18,18 +25,21 @@ function CageSceneGallery() {
     const card = panel.querySelector(".scene-choice[aria-pressed=true]");
     if (opening) card?.focus({ preventScroll: true });
     card?.scrollIntoView({ block: "nearest" });
-  }, [selected, character]);
+  }, [selected, character, draft?.enabled]);
 
   if (!active) return null;
   const companions = !!preview.companion;
   const characters = [...new Set(scenes.map(item => item.companion).filter(Boolean))];
   const choices = scenes.filter(item => character ? item.companion === character : !!item.companion === companions);
   const unchanged = preview.id === active.id;
+  const options = draft || rotation?.config;
+  const changed = draft && Object.keys(draft).some(key => draft[key] !== rotation.config[key]);
   function close() {
     if (saving) return;
     dialog.current?.close();
     select(null);
     setCharacter("");
+    setDraft(null);
     trigger.current?.focus({ preventScroll: true });
   }
   function move(event) {
@@ -48,11 +58,29 @@ function CageSceneGallery() {
   }
   async function apply() {
     if (saving || loading) return;
-    const ok = unchanged ? await retry() : await update(current => ({
+    const ok = unchanged ? (!failed || await retry()) : await update(current => ({
       ...current, darkTheme: Kn(current.darkTheme, "dark", preview.id),
     }));
     setFailed(!ok);
-    if (ok && dialog.current?.open) close();
+    if (!ok) return;
+    if (rotation && (changed || !unchanged)) rotation.configure(options, unchanged ? null : preview.id);
+    if (dialog.current?.open) close();
+  }
+  function schedule() {
+    if (!options) return null;
+    const edit = value => setDraft({ ...options, ...value });
+    return h("div", { className: "scene-schedule" },
+      h("button", { type: "button", role: "switch", "aria-checked": options.enabled,
+        onClick: () => edit({ enabled: !options.enabled }) },
+        h("span", { "aria-hidden": true }), "自动换景"),
+      options.enabled && h("select", { "aria-label": "使用时长", value: options.minutes,
+        onChange: e => edit({ minutes: Number(e.target.value) }) },
+        [5, 15, 30, 60, 120].map(n => h("option", { key: n, value: n }, "每 " + n + " 分钟"))),
+      options.enabled && h("select", { "aria-label": "轮换范围", value: options.scope,
+        onChange: e => edit({ scope: e.target.value }) },
+        h("option", { value: "role" }, "当前角色"), h("option", { value: "all" }, "全部角色")),
+      h("small", null, options.enabled ? "按前台使用时长轮换, 空闲 3 分钟暂停" :
+        rotation.config.enabled ? "保存后恢复手动选择的主题" : "仅在此浏览器生效"));
   }
   function group(isCompanion, label) {
     const group = scenes.filter(item => !!item.companion === isCompanion);
@@ -77,14 +105,14 @@ function CageSceneGallery() {
   }
   function surprise() {
     const others = choices.filter(item => item !== preview);
-    select(others[Math.floor(Math.random() * others.length)].id);
+    select(pickContrastingScene(others, preview).id);
   }
   return h(B.Fragment, null,
     h("button", {
       type: "button", ref: trigger, className: "cage-scene-trigger",
       "aria-haspopup": "dialog", "aria-label": "切换插画主题", title: active.name + " / 切换插画主题",
       onClick: () => select(active.id),
-    }, h("span", { "aria-hidden": true }, "✦"), "换景"),
+    }, h("span", { "aria-hidden": true }, rotation?.config?.enabled ? "↻" : "✦"), "换景"),
     selected && h("dialog", {
       ref: dialog, className: "cage-gallery", "aria-label": "插画主题",
       onClick: e => { if (e.target === e.currentTarget) close(); },
@@ -98,19 +126,22 @@ function CageSceneGallery() {
         type: "button", key: preview.id, className: "scene-hero", "data-scene": preview.id,
         "aria-label": "与插画互动", onClick: cageSceneSpark,
       }, h("span", { className: "scene-art" }),
-        h("span", { className: "scene-invite", "aria-hidden": true }, "✦ 轻触插画"),
+        h("span", { className: "scene-invite", "aria-hidden": true }, "✦ " + (preview.artStyle || "轻触插画")),
         h("span", { className: "scene-caption", "aria-live": "polite" },
           h("strong", null, preview.name), h("span", null, preview.description))),
       companions && h("div", { className: "scene-characters", role: "group", "aria-label": "按角色筛选" },
         ["", ...characters].map(filterButton)),
-      h("div", { className: "scene-choices", "data-companions": companions, "data-filtered": !!character, onKeyDown: move },
+      h("div", { key: character || (companions ? "companions" : "lady"), className: "scene-choices", "data-companions": companions, "data-filtered": !!character, onKeyDown: move },
         choices.map(item => h("button", {
           type: "button", key: item.id, className: "scene-choice", "data-scene": item.id,
           "aria-pressed": preview.id === item.id, "aria-current": active === item ? "true" : undefined,
           onClick: () => select(item.id),
-        }, h("span", { className: "scene-art" }), h("span", { className: "scene-label" },
+        }, item.artStyle ? h("img", { className: "scene-art", loading: "lazy", alt: "",
+          src: "/cage-lan/thumb-" + item.id + "-v2.webp" }) : h("span", { className: "scene-art" }),
+          h("span", { className: "scene-label" },
           character ? item.name.slice(character.length).trim() : item.name),
           item === active && h("span", { className: "scene-tick", title: "当前主题", "aria-label": "当前主题" }, "✓")))),
+      schedule(),
       h("footer", null,
         h("button", { type: "button", className: "scene-random", disabled: choices.length < 2, onClick: surprise },
           h("svg", { width: 16, height: 16, viewBox: "0 0 24 24", fill: "none", stroke: "currentColor",
@@ -118,8 +149,8 @@ function CageSceneGallery() {
             h("path", { d: "M3 6h2c6 0 7 12 13 12h3m-3-3 3 3-3 3M3 18h2c6 0 7-12 13-12h3m-3-3 3 3-3 3" })), "换一张"),
         failed && h("span", { role: "alert" }, "未保存, 请重试"),
         h("button", { type: "button", onClick: close }, "取消"),
-        h("button", { type: "button", className: "scene-apply", disabled: loading || saving || (unchanged && !failed),
-          onClick: apply }, saving ? "保存中" : unchanged ? (failed ? "重试保存" : "正在使用") : "应用主题")))));
+        h("button", { type: "button", className: "scene-apply", disabled: loading || saving || (unchanged && !failed && !changed),
+          onClick: apply }, saving ? "保存中" : unchanged ? (failed ? "重试保存" : changed ? "保存设置" : "正在使用") : "应用主题")))));
 }
 
 // Decorative feedback belongs only to the artwork. Never listen on a terminal.

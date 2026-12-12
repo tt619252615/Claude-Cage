@@ -95,14 +95,39 @@ test("portraits follow display density and discard late results after a theme sw
   assert.equal(rescale, null);
 });
 
-test("each companion has three distinct scenes to browse", () => {
+const library = require("./scene-library.json");
+
+test("every character has 20 distinct scenes and a choice of art styles", () => {
   const groups = new Map();
-  for (const { id, companion, name } of presets) {
-    if (!companion) continue;
-    assert.ok(name.startsWith(companion + " "));
-    if (!groups.has(companion)) groups.set(companion, new Set());
-    groups.get(companion).add(id);
+  for (const scene of [...presets, ...library]) {
+    const key = scene.companion || "Claude";
+    if (scene.companion) assert.ok(scene.name.startsWith(key + " "));
+    if (!groups.has(key)) groups.set(key, []);
+    groups.get(key).push(scene);
   }
-  assert.deepEqual([...groups.keys()], ["GPT", "Grok", "Gemini", "DeepSeek", "千问"]);
-  for (const [name, scenes] of groups) assert.equal(scenes.size, 3, name);
+  assert.deepEqual([...groups.keys()], ["Claude", "GPT", "Grok", "Gemini", "DeepSeek", "千问"]);
+  for (const [name, list] of groups) {
+    assert.equal(new Set(list.map(s => s.id)).size, 20, name);
+    assert.ok(new Set(list.map(s => s.artStyle)).size >= 8, name);
+    assert.ok(new Set(list.map(s => s.tone)).size >= 6, name);
+  }
+});
+
+test("new portrait and icon bindings resolve the selected scene", () => {
+  for (const { id, face } of library) {
+    const icon = {
+      getAttribute(key) { return this[key]; },
+      setAttribute(key, value) { this[key] = value; },
+    };
+    const root = {
+      style: { setProperty() {} },
+      toggleAttribute() {},
+      querySelector() { return icon; },
+    };
+    apply(root, { preset: id }, library);
+    assert.equal(icon.href, "/cage-lan/" + id + ".svg");
+    assert.equal("herdr-" + root.cagePortrait.source, id + "-v2");
+    const [x,y,w] = face;
+    assert.ok(x>=0 && y>=0 && x+w<=1672 && y+w<=941, id);
+  }
 });

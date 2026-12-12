@@ -336,6 +336,12 @@
     rgb(var(--herdr-wash) / .68) 66%, rgb(var(--herdr-wash) / .58));
 }
 
+:root[data-cage-art-style][data-cage-preset] .terminal-host[data-cage-herdr] {
+  --herdr-glaze: linear-gradient(90deg, rgb(var(--herdr-wash) / .98),
+    rgb(var(--herdr-wash) / .93) 34%, rgb(var(--herdr-wash) / .78) 60%,
+    rgb(var(--herdr-wash) / .63) 85%, rgb(var(--herdr-wash) / .69));
+}
+
 :root[data-cage-preset="herdr-rain"] .terminal-host[data-cage-herdr] {
   background-size: cover, var(--herdr-rain-size, cover);
 }

@@ -44,6 +44,14 @@ func TestHerdrPresetsAndArtwork(t *testing.T) {
 		"herdr-rain":            "herdr-rain-refined-v2", "herdr-rain-original": "herdr-rain", "herdr-amber": "herdr-amber",
 		"herdr-window": "herdr-window-room-v2", "herdr-night": "herdr-night-room-v2",
 	}
+	originalCount := len(wallpapers)
+	var library []sceneSpec
+	if err := json.Unmarshal(sceneLibrary, &library); err != nil {
+		t.Fatal(err)
+	}
+	for _, scene := range library {
+		wallpapers[scene.ID] = scene.ID + "-v2"
+	}
 	if err := json.Unmarshal(herdrPresets, &presets); err != nil || len(presets) != len(wallpapers) {
 		t.Fatalf("invalid Herdr presets: %v", err)
 	}
@@ -65,7 +73,7 @@ func TestHerdrPresetsAndArtwork(t *testing.T) {
 		}
 	}
 	names, err := herdrImages.ReadDir(".")
-	if err != nil || len(names) != len(presets)+5 {
+	if err != nil || len(names) != originalCount+5 {
 		t.Fatalf("missing embedded artwork files: %v", err)
 	}
 	for _, name := range names {
@@ -219,6 +227,50 @@ func TestSceneGalleryPatchIsAtomic(t *testing.T) {
 		for _, changed := range []string{strings.Replace(raw, anchor, "", 1), raw + anchor} {
 			if string(patchSceneGallery([]byte(changed))) != changed {
 				t.Errorf("applied partial gallery patch with unknown binding %q", anchor)
+			}
+		}
+	}
+}
+
+func TestSceneLibraryAssets(t *testing.T) {
+	h := testHandler(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		t.Errorf("unexpected upstream request for %s", r.URL.Path)
+	}))
+	var library []sceneSpec
+	if err := json.Unmarshal(sceneLibrary, &library); err != nil {
+		t.Fatal(err)
+	}
+	for _, item := range library {
+		for _, file := range []string{item.ID + ".svg", item.ID + "-v2.webp", "thumb-" + item.ID + "-v2.webp"} {
+			req := httptest.NewRequest("GET", "https://"+testConfig.Listen+"/cage-lan/"+file, nil)
+			req.RemoteAddr = "192.168.50.25:50000"
+			rec := httptest.NewRecorder()
+			h.ServeHTTP(rec, req)
+			data := rec.Body.Bytes()
+			if strings.HasSuffix(file, ".svg") {
+				if rec.Code != 200 || !bytes.HasPrefix(data, []byte("<svg")) || !bytes.Contains(data, []byte(item.Accent)) {
+					t.Errorf("bad icon %s", file)
+				}
+				continue
+			}
+			if rec.Code != 200 || len(data) < 12 || string(data[8:12]) != "WEBP" || !strings.Contains(rec.Header().Get("Cache-Control"), "immutable") {
+				t.Errorf("bad wallpaper %s", file)
+			}
+		}
+	}
+}
+
+func TestSceneRotationPatchIsAtomic(t *testing.T) {
+	hooks := []string{"cy=()=>(0,B.useContext)(sy)", "function CageSceneGallery(", "v=(function useCageTerminalFont(", ")(B,t[_+`Theme`]);g.current=t,", "theme:v,variant:_,loading:s,saving:u,"}
+	raw := strings.Join(hooks, "\n")
+	got := string(patchSceneRotation([]byte(raw)))
+	if !strings.Contains(got, "rotation:cageDisplay.rotation") || !strings.Contains(got, ")(B,cageDisplay.theme)") {
+		t.Fatal("rotation not wired to provider")
+	}
+	for _, hook := range hooks {
+		for _, s := range []string{raw + hook, strings.Replace(raw, hook, "", 1)} {
+			if string(patchSceneRotation([]byte(s))) != s {
+				t.Errorf("rotation patch modified unknown hook %q", hook)
 			}
 		}
 	}

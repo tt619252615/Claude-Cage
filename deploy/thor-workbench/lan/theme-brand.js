@@ -1,4 +1,4 @@
-function cageThemeBrand(root, theme) {
+function cageThemeBrand(root, theme, catalog = []) {
   // Source coordinates in the existing scene, [left, top, width] for the banner and face.
   const scenes = new Map([
     ["herdr-rain", ["paper-swallow", "rain-refined-v2", [2462, 630, 824], [2532, 654, 458]]],
@@ -29,7 +29,14 @@ function cageThemeBrand(root, theme) {
     ["herdr-deepseek-jelly", ["jellyfish", "deepseek-jelly-v2", [1090, 53, 566], [1194, 88, 345]]],
     ["herdr-qwen-festival", ["rabbit", "qwen-festival-v2", [1070, 10, 594], [1182, 48, 373]]],
   ]);
+  const scene = catalog.find(item => item.id === theme.preset && item.face);
+  if (scene) {
+    const [x, y, width] = scene.face;
+    const banner = [Math.min(1090, x + width / 2 - 290), Math.max(0, y + width / 2 - 226), 580];
+    scenes.set(scene.id, [scene.id, scene.id.slice(6) + "-v2", banner, scene.face]);
+  }
   const [mark, source, banner, face] = scenes.get(theme.preset) || [];
+  root.toggleAttribute("data-cage-art-style", !!scene);
   const href = mark ? "/cage-lan/" + mark + ".svg" : "/cage.png";
   root.toggleAttribute("data-cage-default-font", !!mark && !theme.fonts?.ui);
   if (mark) root.style.setProperty("--cage-emblem", 'url("' + href + '")');

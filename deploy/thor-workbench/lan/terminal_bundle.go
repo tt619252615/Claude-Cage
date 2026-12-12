@@ -30,6 +30,27 @@ var terminalFontJS string
 //go:embed theme-brand.js
 var themeBrandJS string
 
+//go:embed scene-rotation.js
+var sceneRotationJS string
+
+// Rotation only overrides the provider's displayed theme, before font selection.
+// Unknown provider or account hooks keep the existing manual gallery.
+func patchSceneRotation(body []byte) []byte {
+	const account = "cy=()=>(0,B.useContext)(sy)"
+	const font = "v=(function useCageTerminalFont("
+	const provider = "theme:v,variant:_,loading:s,saving:u,"
+	const source = ")(B,t[_+`Theme`]);g.current=t,"
+	if bytes.Count(body, []byte(account)) != 1 || !bytes.Contains(body, []byte("function CageSceneGallery(")) {
+		return body
+	}
+	return patchUniqueBindings(body, [][2]string{
+		{"function CageSceneGallery(", sceneRotationJS + "\nfunction CageSceneGallery("},
+		{font, "cageDisplay=useCageRotation(B,cy().account,t[_+`Theme`],s||u,Vn,Kn)," + font},
+		{source, ")(B,cageDisplay.theme);g.current=t,"},
+		{provider, "rotation:cageDisplay.rotation," + provider},
+	})
+}
+
 //go:embed scene-gallery.js
 var sceneGalleryJS string
 
@@ -129,12 +150,13 @@ func patchTerminalBundle(r *http.Response) error {
 	body = patchSidebar(body)
 	body = patchSceneGallery(body)
 	body = patchTerminalFont(body)
+	body = patchSceneRotation(body)
 	var presets bytes.Buffer
 	if err := json.Compact(&presets, herdrPresets); err != nil {
 		return fmt.Errorf("invalid Herdr appearance presets: %w", err)
 	}
 	body = bytes.Replace(body, []byte(presetListStart), []byte("Vn=[..."+presets.String()+",{id:`codex`"), 1)
-	body = bytes.Replace(body, []byte(appearanceBinding), []byte("e.dataset.cagePreset=v.preset,("+themeBrandJS+")(e,v),"+appearanceBinding), 1)
+	body = bytes.Replace(body, []byte(appearanceBinding), []byte("e.dataset.cagePreset=v.preset,("+themeBrandJS+")(e,v,Vn),"+appearanceBinding), 1)
 	// An unfamiliar renderer keeps its own paint. This cosmetic hook is optional.
 	if bytes.Count(body, []byte(trueColorBackground)) == 1 && bytes.Count(body, []byte(nativeRowPaint)) == 1 {
 		markPadding := "se===0x373737&&!N&&!te&&!re&&!P&&(" + herdrMessagePaddingJS +

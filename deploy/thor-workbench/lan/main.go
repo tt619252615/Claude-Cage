@@ -260,10 +260,16 @@ func lanHandler(c config, allowed []netip.Prefix, backend *url.URL, translator h
 			if name, ok := strings.CutPrefix(r.URL.Path, "/cage-lan/"); ok && !strings.Contains(name, "/") {
 				switch path.Ext(name) {
 				case ".svg":
-					asset, _ = workbenchIcons.ReadFile(name)
+					asset = sceneIcons[name]
+					if asset == nil {
+						asset, _ = workbenchIcons.ReadFile(name)
+					}
 					contentType = "image/svg+xml"
 				case ".webp":
 					asset, _ = herdrImages.ReadFile(name)
+					if asset == nil {
+						asset, _ = sceneImages.ReadFile("gallery/" + name)
+					}
 					contentType = "image/webp"
 				}
 			}
