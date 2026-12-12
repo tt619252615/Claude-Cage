@@ -44,7 +44,7 @@ function CageSceneGallery() {
   const companions = !!preview.companion;
   const invite = options?.motion === "off" ? "静态预览" :
     cagePortraitPoses[preview.id] ? "分层动态 / 移动鼠标" :
-    cageExpressions[preview.id] ? "眨眼互动 / 轻触插画" : preview.artStyle || "轻触插画";
+    cageExpressions[preview.id] ? "人物动态 / 移动鼠标" : preview.artStyle || "轻触插画";
   const characters = [...new Set(scenes.map(item => item.companion).filter(Boolean))];
   const choices = scenes.filter(item => character ? item.companion === character : !!item.companion === companions);
   const unchanged = preview.id === active.id;
@@ -163,7 +163,7 @@ function CageSceneGallery() {
           src: "/cage-lan/thumb-" + item.id + "-v" + (item.revision || 2) + ".webp" }) : h("span", { className: "scene-art" }),
           h("span", { className: "scene-label" },
           character ? item.name.slice(character.length).trim() : item.name),
-          cagePortraitPoses[item.id] && h("span", { className: "scene-live-tag" }, "动态"),
+          cagePortraitPoses[item.id] && h("span", { className: "scene-live-tag" }, "分层"),
           skipped.includes(item.id) && h("span", { className: "scene-skipped", title: "已跳过轮换" }, "跳过"),
           item === active && h("span", { className: "scene-tick", title: "当前主题", "aria-label": "当前主题" }, "✓")))),
       options && h("div", { className: "scene-settings" },

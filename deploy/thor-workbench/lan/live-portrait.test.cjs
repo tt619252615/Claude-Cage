@@ -3,10 +3,10 @@ const fs = require("node:fs");
 const test = require("node:test");
 const vm = require("node:vm");
 
-const source = ["scene-expressions.js", "live-portrait.js"]
+const source = ["scene-rigs.js", "scene-expressions.js", "live-portrait.js"]
   .map(file => fs.readFileSync(__dirname + "/" + file, "utf8")).join("\n");
 const context = {};
-vm.runInNewContext(source + "\nthis.poses = cagePortraitPoses; this.expressions = cageExpressions", context);
+vm.runInNewContext(source + "\nthis.poses = cagePortraitPoses; this.rigs = cageSceneRigs; this.expressions = cageExpressions", context);
 
 test("every illustration has exactly one motion style and off stays static", () => {
   const catalog = [...require("./herdr-presets.json"), ...require("./scene-library.json")];
@@ -31,6 +31,23 @@ test("illustrated eyes and accessories stay within their original painting", () 
       assert.match(skin, /^#[0-9a-f]{6}$/);
     }
     if (eyes.length === 2) assert.ok(eyes[1][0] > eyes[0][0], id);
+  }
+});
+
+test("every moving silhouette contains all visible eyes on the right half of the artboard", () => {
+  assert.deepEqual(Object.keys(context.rigs).sort(), Object.keys(context.expressions).sort());
+  for (const [id, [cx, eyeLine, size, points]] of Object.entries(context.rigs)) {
+    assert.ok(cx >= 836 && cx <= 1672 && eyeLine > 0 && eyeLine < 941 && size > 0, id);
+    assert.ok(points.length >= 6 && points.length % 2 === 0, id);
+    for (const [x, y] of context.expressions[id].slice(1)) {
+      let inside = false;
+      for (let i = 0, j = points.length - 2; i < points.length; j = i, i += 2) {
+        const a = points[j], b = points[j + 1], c = points[i], d = points[i + 1];
+        assert.ok(a >= 836 && a <= 1672 && b >= 0 && b <= 941, id);
+        if ((b > y) !== (d > y) && x < a + (c - a) * (y - b) / (d - b)) inside = !inside;
+      }
+      assert.ok(inside, id);
+    }
   }
 });
 

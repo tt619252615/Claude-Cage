@@ -121,6 +121,96 @@ const cageExpressions = {
   "herdr-qwen-study": [[1514, 134], [1309, 287, 22, "#cb7763"], [1383, 258, 25, "#bc756b"]],
 };
 
+// Each layer shares the right half of the original artboard. The collar is the
+// pivot for head motion. The outer mask fades into the stationary foreground.
+function cageMountRig(scene, id, intensity) {
+  const [cx, eyeLine, size, contour] = cageSceneRigs[id];
+  const role = id.split("-")[1];
+  scene.dataset.character = ["gpt", "grok", "gemini", "deepseek", "qwen"].includes(role) ? role : "claude";
+  const px = x => (x - 836) / 836 * 100 + "%";
+  const py = y => y / 941 * 100 + "%";
+  const points = [];
+  for (let i = 0; i < contour.length; i += 2) {
+    points.push(px(contour[i]) + " " + py(contour[i + 1]));
+  }
+
+  function layer(parent, name) {
+    const node = document.createElement("span");
+    node.className = name;
+    parent.append(node);
+    return node;
+  }
+  const rig = layer(scene, "expression-rig");
+  rig.style.setProperty("--outline", "polygon(" + points.join(",") + ")");
+  rig.style.setProperty("--pivot", px(cx) + " " + py(eyeLine + size * .34));
+  rig.style.setProperty("--center", px(cx) + " " + py(eyeLine - size * .08));
+  rig.style.setProperty("--face-width", size * .65 / 836 * 100 + "%");
+  rig.style.setProperty("--face-height", py(size * .69));
+  rig.style.setProperty("--chest-width", size * 1.16 / 836 * 100 + "%");
+  rig.style.setProperty("--chest-height", py(size * .93));
+  rig.style.setProperty("--raise", py(-size * (intensity === "full" ? .014 : .008)));
+  rig.style.setProperty("--cycle", (4.7 + size % 17 / 10) + "s");
+  layer(rig, "expression-chest");
+  const turn = layer(rig, "expression-turn");
+  const head = layer(turn, "expression-head");
+  const face = layer(head, "expression-face");
+
+  function place(node, x, y, width) {
+    node.style.left = px(x);
+    node.style.top = py(y);
+    node.style.width = width / 836 * 100 + "%";
+    head.append(node);
+  }
+
+  // Anchor inside the nearest contour so the hair stays attached on profiles.
+  function temple(side, y) {
+    let distance = size * .38;
+    for (let i = 0, j = contour.length - 2; i < contour.length; j = i, i += 2) {
+      const x1 = contour[j], y1 = contour[j + 1];
+      const x2 = contour[i], y2 = contour[i + 1];
+      if ((y1 > y) === (y2 > y)) continue;
+      const edge = x1 + (x2 - x1) * (y - y1) / (y2 - y1);
+      const offset = (edge - cx) * side;
+      if (offset > 0) distance = Math.min(distance, offset);
+    }
+    return cx + side * Math.max(0, distance - size * .10);
+  }
+
+  const style = getComputedStyle(scene);
+  const ink = style.getPropertyValue("--lock-color").trim();
+  const shine = style.getPropertyValue("--lock-light").trim();
+  for (const side of [-1, 1]) {
+    const lock = document.createElement("canvas");
+    lock.width = 256;
+    lock.height = 360;
+    lock.className = "expression-lock";
+    const ctx = lock.getContext("2d");
+    if (!ctx) continue;
+    if (side === 1) {
+      ctx.translate(256, 0);
+      ctx.scale(-1, 1);
+    }
+    ctx.fillStyle = ink;
+    ctx.fill(new Path2D("M227 0 C228 110 26 130 71 257 Q87 295 133 309 Q78 291 66 259 C15 127 219 88 227 0Z"));
+    ctx.fillStyle = shine;
+    ctx.fill(new Path2D("M218 11 C214 104 48 137 65 236 C37 134 213 95 218 11Z"));
+    ctx.fill(new Path2D("M213 30 C155 145 34 123 32 225 Q31 276 97 284 Q28 282 30 225 C31 120 152 142 213 30Z"));
+    lock.style.width = size * .43 / 836 * 100 + "%";
+    const y = eyeLine - size * (side === -1 ? .23 : .26);
+    lock.style.left = px(temple(side, y) - size * .43 * (side === -1 ? .88 : .12));
+    lock.style.top = py(y);
+    head.insertBefore(lock, face);
+  }
+
+  function follow(dx, dy) {
+    const pitch = -dy * 2.6;
+    const yaw = dx * 4.2;
+    turn.style.transform = "perspective(1100px) rotateY(" + yaw + "deg) rotateX(" + pitch +
+      "deg) rotate(" + (dx * .93 + dy * .38) + "deg)";
+  }
+  return { place, follow };
+}
+
 function cageSceneExpression(host, id, intensity) {
   const [pin, ...eyes] = cageExpressions[id];
   const [x, y] = eyes[0];
@@ -135,19 +225,29 @@ function cageSceneExpression(host, id, intensity) {
   scene.dataset.level = intensity || "soft";
   frame.append(scene);
 
-  function place(node, x, y, size) {
-    node.style.left = x / 1672 * 100 + "%";
-    node.style.top = y / 941 * 100 + "%";
-    node.style.width = size / 1672 * 100 + "%";
-    scene.append(node);
-  }
+  const parent = host.querySelector(".scene-art") || host;
+  parent.prepend(frame);
+  const { place, follow } = cageMountRig(scene, id, intensity);
+  const pupils = [];
   const highlights = [];
   for (const [cx, cy, radius, skin, contour] of eyes) {
+    // Keep the painted iris color and lashes. Only the pupil moves inside the aperture.
+    const iris = document.createElement("span");
+    iris.className = "expression-iris";
+    const pupil = document.createElement("span");
+    pupil.className = "expression-pupil";
+    const width = radius * 1.6;
+    pupil.style.backgroundSize = 1672 / width * 100 + "% " + 941 / width * 100 + "%";
+    pupil.style.backgroundPosition = (cx - width / 2) / (1672 - width) * 100 + "% " +
+      (cy - width / 2) / (941 - width) * 100 + "%";
+    iris.append(pupil);
+    place(iris, cx, cy, width);
+    pupils.push(pupil);
     const lid = document.createElement("canvas");
     lid.className = "expression-lid";
     lid.width = lid.height = 192;
     const ctx = lid.getContext("2d");
-    if (!ctx) return;
+    if (!ctx) { frame.remove(); return; }
     ctx.translate(96, 96);
     // On profiles the far lid ends where the face meets the hair or background.
     if (contour) ctx.clip(new Path2D(contour));
@@ -167,20 +267,22 @@ function cageSceneExpression(host, id, intensity) {
     place(lid, cx, cy, radius * 3.5);
     const light = document.createElement("span");
     light.className = "expression-light";
-    place(light, cx, cy, radius * .42);
+    place(light, cx, cy, radius * .32);
     highlights.push(light);
   }
   const star = document.createElement("span");
   star.className = "expression-star";
   place(star, pin[0], pin[1], eyes.at(-1)[2] * 1.9);
   function paint(dx, dy) {
+    follow(dx, dy);
+    for (const pupil of pupils) {
+      pupil.style.transform = "translate(" + (dx * 12) + "%," + (dy * 6) + "%)";
+    }
     for (const light of highlights) {
       light.style.transform = "translate(" + (dx * 80 - 30) + "%," + (dy * 55 - 25) + "%)";
     }
   }
 
-  const parent = host.querySelector(".scene-art") || host;
-  parent.prepend(frame);
   return cageTrackPortrait(host, frame, scene, intensity, {
     eyeX: (x + u) / (2 * 1672), eyeY: (y + v) / (2 * 941), tilt, paint,
     reach: .32,
