@@ -20,6 +20,29 @@ const appearanceBinding = "e.dataset.theme=_,e.dataset.translucent="
 const trueColorBackground = "this._addStyle(h,`background-color:#${Hs((se>>>0).toString(16),`0`,6)}`);break;"
 const nativeRowPaint = "if(!t||!l)break;t.replaceChildren(...this._rowFactory.createRow(l,e,"
 
+//go:embed sidebar.js
+var sidebarJS string
+
+// The sidebar hook is optional. Leave the entire component untouched on a bundle mismatch.
+func patchSidebar(body []byte) []byte {
+	changes := [][2]string{
+		{"let Ee=he(),[De,Oe]=(0,B.useState)({})", "let cageSidebarView=(" + sidebarJS + ")(B,V.jsx),Ee=he(),[De,Oe]=(0,B.useState)({})"},
+		{"className:`sidebar-section-actions`,children:[u&&", "className:`sidebar-section-actions`,children:[cageSidebarView.toggle,u&&"},
+		{"d=u?s:s.slice(0,pb)", "{visible:d,more:cageMore}=cageSidebarView.projectRows(s,u,pb)"},
+		{"!!s.length&&(0,V.jsx)(cb,{tabs:d", "!!d.length&&(0,V.jsx)(cb,{tabs:d"},
+		{"s.length>pb&&(0,V.jsx)(`button`,{className:`project-session-toggle`", "cageMore&&(0,V.jsx)(`button`,{className:`project-session-toggle`"},
+	}
+	for _, change := range changes {
+		if bytes.Count(body, []byte(change[0])) != 1 {
+			return body
+		}
+	}
+	for _, change := range changes {
+		body = bytes.Replace(body, []byte(change[0]), []byte(change[1]), 1)
+	}
+	return body
+}
+
 //go:embed herdr-presets.json
 var herdrPresets []byte
 
@@ -59,6 +82,7 @@ func patchTerminalBundle(r *http.Response) error {
 		bytes.Count(body, []byte(presetListStart)) != 1 || bytes.Count(body, []byte(appearanceBinding)) != 1 {
 		return fmt.Errorf("unexpected Cage terminal bundle")
 	}
+	body = patchSidebar(body)
 	var presets bytes.Buffer
 	if err := json.Compact(&presets, herdrPresets); err != nil {
 		return fmt.Errorf("invalid Herdr appearance presets: %w", err)

@@ -160,7 +160,7 @@
   background-repeat: no-repeat;
 }
 .cage-herdr-agent-tab:is([data-program="claude"], [data-program="codex"]) .cage-herdr-agent-mark::before {
-  inset: 0 4% 0 0;
+  inset: -4% 5% -4% -10%;
 }
 .cage-herdr-agent-tab[data-program="claude"] { --agent-color: #ed9a76; }
 .cage-herdr-agent-tab[data-program="claude"] .cage-herdr-agent-mark::before {
@@ -173,12 +173,16 @@
   background-color: transparent;
   background-image: url("/cage-lan/codex.svg");
 }
+/* Leave quiet shells unmarked. Only the selected shell carries a prompt. */
 .cage-herdr-agent-tab[data-program="shell"] .cage-herdr-agent-mark::before {
-  background: transparent;
-  border: 1px solid;
-  border-radius: 20%;
-  opacity: .55;
-  clip-path: polygon(0 0, 100% 0, 100% 100%, 0 100%, 0 45%, 27% 45%, 27% 15%, 0 15%);
+  content: none;
+}
+.cage-herdr-agent-tab[data-program="shell"][data-tone="active"] .cage-herdr-agent-mark::before {
+  content: "";
+  inset: 5% 14% 10% -6%;
+  border-radius: 0;
+  background: var(--accent, #edaf82);
+  mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath d='m2 4 4 4-4 4m6 0h6' fill='none' stroke='black' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E") center / contain no-repeat;
 }
 .cage-herdr-agent-tab[data-status="working"] .cage-herdr-agent-mark::after {
   content: "";
@@ -216,14 +220,43 @@
   .cage-herdr-agent-tab[data-status="working"] .cage-herdr-agent-mark::after { animation: none; }
 }
 
+.workspace-sidebar .cage-history-toggle {
+  gap: 5px;
+  min-height: 28px;
+  margin-right: 4px;
+  padding: 0 7px;
+  border: 0;
+  border-radius: 6px;
+  font-size: .8571rem;
+  font-weight: 500;
+  color: var(--muted);
+  background: transparent;
+}
+.cage-history-toggle::before {
+  content: "";
+  width: 14px;
+  height: 14px;
+  background: currentColor;
+  mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 20 20'%3E%3Cpath d='M3 9a7 7 0 1 1 1 5M3 4v5h5m2-3v4l3 2' fill='none' stroke='black' stroke-width='1.7' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E") center / contain no-repeat;
+}
+.workspace-sidebar .cage-history-toggle:hover { background: var(--hover); color: var(--strong); }
+.workspace-sidebar .cage-history-toggle[aria-pressed="true"] {
+  background: var(--selected);
+  color: var(--strong);
+}
+.workspace-sidebar .cage-history-toggle:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: -2px;
+}
+
 /* The workbench frame stays quiet so the active terminal and artwork lead. */
 :root[data-cage-preset^="herdr-"] {
   --cage-frame-rule: color-mix(in srgb, var(--line) 66%, transparent);
-  --cage-rail: color-mix(in srgb, var(--sidebar) 78%, var(--paper));
+  --cage-rail: color-mix(in srgb, var(--sidebar) 48%, var(--paper));
   --cage-current: color-mix(in srgb, var(--accent) 17%, var(--cage-rail));
   --cage-tab-strip: color-mix(in srgb, var(--chrome) 68%, var(--paper));
-  --cage-tab-surface: color-mix(in srgb, var(--selected) 53%, var(--cage-tab-strip));
-  --cage-tab-active: color-mix(in srgb, var(--accent) 37%, var(--cage-tab-strip));
+  --cage-tab-surface: color-mix(in srgb, var(--selected) 14%, var(--cage-tab-strip));
+  --cage-tab-active: color-mix(in srgb, var(--accent) 24%, var(--cage-tab-strip));
 }
 :root[data-cage-preset^="herdr-"] .workbench-shell {
   .workspace-sidebar {
@@ -235,10 +268,31 @@
     border-color: var(--cage-frame-rule);
   }
 
-  .sidebar-navigation { gap: 2px; padding-block: 6px 9px; }
+  .sidebar-navigation {
+    gap: 1px;
+    padding-block: 6px 10px;
+    border-bottom: 1px solid var(--cage-frame-rule);
+  }
+
+  .sidebar-link > svg:first-child, .project-disclosure > svg:first-child { color: var(--muted); }
+  .sidebar-link.selected > svg:first-child { color: var(--accent); }
+  .sidebar-project + .sidebar-project { margin-top: 2px; }
+  .sidebar-project .project-heading { border-radius: 6px; }
+  .sidebar-project .project-heading:hover { background: var(--hover); }
+  .project-heading:not(.current-project) > .icon-button { color: var(--inactive); }
+  .project-heading > .icon-button:not(:disabled):hover { color: var(--strong); }
+  .sidebar-tabs { margin: 1px 0 6px 17px; }
+  .sidebar-tab, .sidebar-tab > :is(button[role="tab"], .sidebar-session) { min-height: 34px; }
+  .sidebar-tab > .sidebar-session { color: var(--muted); }
+  .sidebar-tab:hover > .sidebar-session { color: var(--strong); }
+  .sidebar-tab { border-radius: 6px; }
+  .project-session-toggle { padding-block: 5px; color: var(--muted); }
 
   .sidebar-section-heading {
-    font-size: .7857rem;
+    height: 40px;
+    margin-block: 2px;
+    color: var(--muted);
+    font-size: .8571rem;
     letter-spacing: .06em;
     font-weight: 600;
   }
@@ -301,7 +355,7 @@
 
       &:is([style*="background-color:#313244"], [style*="background-color: rgb(49, 50, 68)"]) {
         background-color: var(--cage-tab-surface) !important;
-        color: var(--ink) !important;
+        color: color-mix(in srgb, var(--ink) 55%, var(--muted)) !important;
       }
 
       &:is([style*="background-color:#1e1e2e"], [style*="background-color: rgb(30, 30, 46)"],
@@ -312,6 +366,14 @@
   }
 
   .cage-herdr-agent-tab[data-tone="tab"] { background-color: var(--cage-tab-surface) !important; }
+  .cage-herdr-agent-tab[data-tone="tab"][data-program="shell"]::before {
+    content: "";
+    position: absolute;
+    left: 0;
+    height: 52%;
+    width: 1px;
+    background: var(--line);
+  }
   .cage-herdr-agent-tab[data-tone="strip"] { background-color: var(--cage-tab-strip) !important; }
   .cage-herdr-agent-tab[data-tone="active"] {
     background-color: var(--cage-tab-active) !important;
@@ -330,4 +392,17 @@
 :root[data-cage-preset^="herdr-"] #cage-web-translation .cage-translation-panel {
   border-color: var(--cage-frame-rule);
   border-radius: 10px;
+}
+
+
+:root[data-cage-preset^="herdr-"] #cage-web-translation .cage-translation-toggle:not(:disabled):is(:hover, [aria-expanded="true"]) {
+  border-color: var(--accent);
+  color: var(--strong);
+  background: var(--cage-current);
+}
+@media (pointer: coarse) {
+  .workspace-sidebar .cage-history-toggle { min-height: 36px; }
+  :root[data-cage-preset^="herdr-"] .workspace-sidebar :is(.sidebar-tab, .sidebar-tab > button, .project-disclosure) {
+    min-height: 44px;
+  }
 }

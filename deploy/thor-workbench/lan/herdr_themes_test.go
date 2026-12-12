@@ -98,3 +98,25 @@ func TestMessagePaddingFallsBackToNativePaint(t *testing.T) {
 		}
 	}
 }
+
+func TestSidebarPatchIsAtomic(t *testing.T) {
+	anchors := []string{
+		"let Ee=he(),[De,Oe]=(0,B.useState)({})",
+		"className:`sidebar-section-actions`,children:[u&&",
+		"d=u?s:s.slice(0,pb)",
+		"!!s.length&&(0,V.jsx)(cb,{tabs:d",
+		"s.length>pb&&(0,V.jsx)(`button`,{className:`project-session-toggle`",
+	}
+	body := strings.Join(anchors, "\n")
+	patched := string(patchSidebar([]byte(body)))
+	if !strings.Contains(patched, "cage-history-toggle") || !strings.Contains(patched, "cageSidebarView.projectRows") {
+		t.Fatal("missing sidebar toggle or project filter")
+	}
+	for _, anchor := range anchors {
+		for _, other := range []string{body + anchor, strings.Replace(body, anchor, "", 1)} {
+			if string(patchSidebar([]byte(other))) != other {
+				t.Fatalf("partial sidebar patch for absent or duplicate %q", anchor)
+			}
+		}
+	}
+}
