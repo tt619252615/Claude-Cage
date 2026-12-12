@@ -114,7 +114,7 @@ test("every character has 20 distinct scenes and a choice of art styles", () => 
 });
 
 test("new portrait and icon bindings resolve the selected scene", () => {
-  for (const { id, face } of library) {
+  for (const { id, face, revision = 2 } of library) {
     const icon = {
       getAttribute(key) { return this[key]; },
       setAttribute(key, value) { this[key] = value; },
@@ -126,7 +126,7 @@ test("new portrait and icon bindings resolve the selected scene", () => {
     };
     apply(root, { preset: id }, library);
     assert.equal(icon.href, "/cage-lan/" + id + ".svg");
-    assert.equal("herdr-" + root.cagePortrait.source, id + "-v2");
+    assert.equal("herdr-" + root.cagePortrait.source, id + "-v" + revision);
     const [x,y,w] = face;
     assert.ok(x>=0 && y>=0 && x+w<=1672 && y+w<=941, id);
   }

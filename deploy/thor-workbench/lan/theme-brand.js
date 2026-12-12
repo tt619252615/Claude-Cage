@@ -33,7 +33,7 @@ function cageThemeBrand(root, theme, catalog = []) {
   if (scene) {
     const [x, y, width] = scene.face;
     const banner = [Math.min(1090, x + width / 2 - 290), Math.max(0, y + width / 2 - 226), 580];
-    scenes.set(scene.id, [scene.id, scene.id.slice(6) + "-v2", banner, scene.face]);
+    scenes.set(scene.id, [scene.id, scene.id.slice(6) + "-v" + (scene.revision || 2), banner, scene.face]);
   }
   const [mark, source, banner, face] = scenes.get(theme.preset) || [];
   root.toggleAttribute("data-cage-art-style", !!scene);

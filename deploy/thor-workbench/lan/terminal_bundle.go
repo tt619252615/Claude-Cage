@@ -51,6 +51,9 @@ func patchSceneRotation(body []byte) []byte {
 	})
 }
 
+//go:embed scene-effects.js
+var sceneEffectsJS string
+
 //go:embed scene-gallery.js
 var sceneGalleryJS string
 
@@ -61,7 +64,7 @@ func patchSceneGallery(body []byte) []byte {
 	const heading = "className:`sidebar-top`,children:["
 	const home = "className:`welcome`,children:"
 	return patchUniqueBindings(body, [][2]string{
-		{catalog, sceneGalleryJS + "\n" + catalog},
+		{catalog, sceneEffectsJS + "\n" + sceneGalleryJS + "\n" + catalog},
 		{heading, heading + "(0,V.jsx)(CageSceneGallery,{}),"},
 		{home, "className:`welcome`,onClick:cageSceneSpark,children:"},
 	})

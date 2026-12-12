@@ -2,7 +2,7 @@
 function createSceneRotation(scenes, username) {
   const key = "cage.sceneRotation.v1." + username;
   const catalog = new Map(scenes.filter(item => item.id.startsWith("herdr-")).map(item => [item.id, item]));
-  const defaults = { enabled: false, minutes: 30, scope: "role" };
+  const defaults = { enabled: false, minutes: 30, scope: "role", motion: "soft", skipped: [] };
   let config = defaults, base = "", current = "", elapsed = 0, seen = [];
   let published = "", listener, dirty = false;
 
@@ -31,7 +31,9 @@ function createSceneRotation(scenes, username) {
 
   function load() {
     const saved = read();
-    config = { enabled: saved.enabled, minutes: saved.minutes, scope: saved.scope };
+    const motion = ["soft", "full", "off"].includes(saved.motion) ? saved.motion : defaults.motion;
+    const skipped = Array.isArray(saved.skipped) ? saved.skipped.filter(id => catalog.has(id)) : [];
+    config = { enabled: saved.enabled, minutes: saved.minutes, scope: saved.scope, motion, skipped };
     reset(base);
     if (config.enabled && saved.base === base && catalog.has(saved.current)) {
       current = saved.current;
@@ -53,9 +55,11 @@ function createSceneRotation(scenes, username) {
   }
 
   function configure(next, manual) {
-    config = next;
-    if (manual) base = manual;
-    reset(manual || (next.enabled ? current : base));
+    if (manual || next.enabled !== config.enabled || next.scope !== config.scope || next.minutes !== config.minutes) {
+      if (manual) base = manual;
+      reset(manual || (next.enabled ? current : base));
+    }
+    config = { ...defaults, ...next };
     dirty = true;
     save();
     notify();
@@ -68,7 +72,7 @@ function createSceneRotation(scenes, username) {
     if (elapsed < config.minutes * 60000) return;
     elapsed = 0;
     const role = catalog.get(current).companion;
-    const candidates = [...catalog.values()].filter(item => item.id !== current &&
+    const candidates = [...catalog.values()].filter(item => item.id !== current && !config.skipped.includes(item.id) &&
       (config.scope === "all" || item.companion === role));
     if (!candidates.length) return;
     let pool = candidates.filter(item => !seen.includes(item.id));
@@ -166,6 +170,13 @@ function useCageRotation(React, account, theme, busy, catalog, applyPreset) {
   React.useEffect(() => {
     if (enabled && !busy) return trackSceneTime(rotation);
   }, [rotation, enabled, busy, id]);
+  const motion = rotation?.config?.motion;
+  React.useLayoutEffect(() => {
+    if (!motion || !id?.startsWith("herdr-")) return;
+    const root = document.documentElement;
+    root.dataset.sceneMotion = motion;
+    return () => { delete root.dataset.sceneMotion; };
+  }, [motion, id]);
   const visible = enabled && rotation.base === id ? rotation.current : id;
   const display = React.useMemo(() => visible && visible !== id ? applyPreset(theme, "dark", visible) : theme,
     [theme, id, visible, applyPreset]);

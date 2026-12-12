@@ -119,3 +119,24 @@ test("shuffle and rotation prefer a new style and tone while alternatives remain
   }
   assert.equal(pickContrastingScene([scenes[0]], scenes[1]), scenes[0]);
 });
+
+test("motion and exclusions survive reload without restarting the countdown", () => {
+  const env = setup();
+  const a = env.mount();
+  a.configure(options);
+  a.advance(299000);
+  const skipped = scenes.filter(item => item.companion === "GPT" && item.id !== "herdr-gpt-fern").map(item => item.id);
+  a.configure({ ...a.config, skipped, motion: "off" });
+  a.detach();
+  const b = env.mount();
+  assert.equal(b.config.motion, "off");
+  assert.equal(b.config.skipped.length, 19);
+  b.advance(1000);
+  assert.equal(b.current, "herdr-gpt-fern");
+  b.advance(300000);
+  assert.equal(b.current, "herdr-gpt-fern");
+  b.configure({ ...b.config, skipped: [] });
+  b.advance(300000);
+  assert.notEqual(b.current, "herdr-gpt-fern");
+  assert.equal(env.mount("b").config.motion, "soft");
+});

@@ -9,6 +9,40 @@ function cageHerdrAgentTabs(terminal, host, socket, view) {
   let rail;
   let tabs = new Map();
   let pending = null;
+  let signature = "";
+
+  function publish() {
+    const next = Array.from(tabs.values(), tile => tile.dataset.program + ":" + tile.dataset.status).join(",");
+    if (signature === next) return;
+    signature = next;
+    document.dispatchEvent(new Event("cage-tab-activity"));
+  }
+
+  // Delegate the same click a user would make to xterm's mouse handler.
+  // Never send a command or click outside the live tab strip.
+  view.selectTab = tile => {
+    if (pending !== null) {
+      const status = tile.dataset.status;
+      cancelAnimationFrame(pending);
+      paint();
+      if (tile.dataset.status !== status) return;
+    }
+    if (host.cageHerdrView !== view || !view.active || !tabRow ||
+        terminal.buffer.active.type !== "alternate" || !layer?.contains(tile) ||
+        terminal.modes.mouseTrackingMode === "none" || socket.readyState !== WebSocket.OPEN) return;
+    const rect = tile.getBoundingClientRect();
+    const row = tabRow.getBoundingClientRect();
+    const clientX = rect.left + rect.width / 2, clientY = rect.top + rect.height / 2;
+    const target = document.elementFromPoint(clientX, clientY);
+    if (!rect.width || clientY < row.top || clientY >= row.bottom || !terminal.element.contains(target)) return;
+    terminal.focus();
+    if (tile.dataset.tone === "active") return;
+    for (const type of ["mousedown", "mouseup"]) {
+      target.dispatchEvent(new MouseEvent(type, {
+        bubbles: true, cancelable: true, clientX, clientY, button: 0, buttons: type === "mousedown" ? 1 : 0,
+      }));
+    }
+  };
 
   // Only the leading "spaces" pane belongs to Herdr. A program on the right
   // can emit the same ANSI colors, so stop at the verified border of each row.
@@ -58,6 +92,7 @@ function cageHerdrAgentTabs(terminal, host, socket, view) {
     layer?.remove();
     layer = undefined;
     tabs.clear();
+    publish();
     tabRow?.removeAttribute("data-cage-herdr-tab-row");
     tabRow?.style.removeProperty("--herdr-tab-start");
     tabRow = undefined;
@@ -137,6 +172,7 @@ function cageHerdrAgentTabs(terminal, host, socket, view) {
       tile.remove();
       tabs.delete(key);
     }
+    publish();
   }
 
   function schedule() {
@@ -170,7 +206,16 @@ function cageHerdrAgentTabs(terminal, host, socket, view) {
   const buffer = terminal.buffer.onBufferChange(schedule);
   const observer = new MutationObserver(schedule);
   observer.observe(host, { attributes: true, attributeFilter: ["data-cage-herdr"] });
+  const notify = () => document.dispatchEvent(new Event("cage-tab-activity"));
+  const focusObserver = new MutationObserver(notify);
+  const lane = host.closest(".terminal-lane");
+  if (lane) focusObserver.observe(lane, { attributes: true, attributeFilter: ["data-focused"] });
+  const sizeObserver = new ResizeObserver(notify);
+  sizeObserver.observe(host);
   socket.addEventListener("close", () => {
+    focusObserver.disconnect();
+    sizeObserver.disconnect();
+    delete view.selectTab;
     if (pending !== null) cancelAnimationFrame(pending);
     observer.disconnect();
     osc.dispose();

@@ -4,6 +4,7 @@ function cageHerdrArtwork(host, socket) {
   const reduced = matchMedia("(prefers-reduced-motion: reduce)");
   const sizes = new ResizeObserver(() => { size(); rest(); });
   const changes = new MutationObserver(sync);
+  let air, resume;
   let mode, resolution, eyelids, nextBlink, openEyes, index = 0;
 
   function size() {
@@ -40,8 +41,7 @@ function cageHerdrArtwork(host, socket) {
     clearTimeout(nextBlink);
     clearTimeout(openEyes);
     host.removeAttribute("data-herdr-blink");
-    const reduce = root.dataset.reducedMotion === "true" ||
-      (root.dataset.reducedMotion === undefined && reduced.matches);
+    const reduce = root.dataset.sceneMotion === "off" || root.dataset.reducedMotion === "true" || reduced.matches;
     if (!eyelids || document.hidden || reduce || !host.clientWidth || !host.clientHeight) return;
     nextBlink = setTimeout(() => {
       if (eyelids.complete && eyelids.naturalWidth && host.getClientRects().length) {
@@ -52,8 +52,23 @@ function cageHerdrArtwork(host, socket) {
       }
     }, [5800, 7600, 9100, 6400][index++ % 4]);
   }
+  function quiet() {
+    rest();
+    if (!air) return;
+    air.hidden = true;
+    clearTimeout(resume);
+    resume = setTimeout(() => { if (air) air.hidden = false; }, 2400);
+  }
   function sync() {
     const preset = root.dataset.cagePreset;
+    air?.remove();
+    clearTimeout(resume);
+    air = null;
+    if (typeof cageAtmosphere === "function" && host.hasAttribute("data-cage-herdr") &&
+        !document.hidden && !reduced.matches && root.dataset.reducedMotion !== "true") {
+      air = cageAtmosphere(preset, root.dataset.sceneMotion);
+      if (air) host.prepend(air);
+    }
     const active = host.hasAttribute("data-cage-herdr") &&
       ["herdr-rain", "herdr-window", "herdr-night"].includes(preset) ? preset : "";
     if (active !== mode) {
@@ -75,12 +90,14 @@ function cageHerdrArtwork(host, socket) {
   function dispose() {
     if (host.cageHerdrArtwork !== dispose) return;
     delete host.cageHerdrArtwork;
+    clearTimeout(resume);
+    air?.remove();
     sizes.disconnect();
     changes.disconnect();
     resolution?.removeEventListener("change", watchDensity);
-    reduced.removeEventListener("change", rest);
-    document.removeEventListener("visibilitychange", rest);
-    for (const name of ["keydown", "input", "compositionstart"]) host.removeEventListener(name, rest, true);
+    reduced.removeEventListener("change", sync);
+    document.removeEventListener("visibilitychange", sync);
+    for (const name of ["keydown", "input", "compositionstart"]) host.removeEventListener(name, quiet, true);
     socket.removeEventListener("close", dispose);
     clearTimeout(nextBlink);
     clearTimeout(openEyes);
@@ -89,10 +106,10 @@ function cageHerdrArtwork(host, socket) {
   }
   host.cageHerdrArtwork = dispose;
   changes.observe(host, {attributes:true, attributeFilter:["data-cage-herdr"]});
-  changes.observe(root, {attributes:true, attributeFilter:["data-cage-preset", "data-reduced-motion"]});
-  document.addEventListener("visibilitychange", rest);
-  reduced.addEventListener("change", rest);
-  for (const name of ["keydown", "input", "compositionstart"]) host.addEventListener(name, rest, {capture:true, passive:true});
+  changes.observe(root, {attributes:true, attributeFilter:["data-cage-preset", "data-reduced-motion", "data-scene-motion"]});
+  document.addEventListener("visibilitychange", sync);
+  reduced.addEventListener("change", sync);
+  for (const name of ["keydown", "input", "compositionstart"]) host.addEventListener(name, quiet, {capture:true, passive:true});
   socket.addEventListener("close", dispose, {once:true});
   watchDensity();
   sync();

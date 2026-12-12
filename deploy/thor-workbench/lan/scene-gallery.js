@@ -24,7 +24,12 @@ function CageSceneGallery() {
     if (opening) panel.showModal();
     const card = panel.querySelector(".scene-choice[aria-pressed=true]");
     if (opening) card?.focus({ preventScroll: true });
-    card?.scrollIntoView({ block: "nearest" });
+    if (!card) return;
+    const reveal = () => card.scrollIntoView({ block: "nearest" });
+    reveal();
+    const sizes = new ResizeObserver(reveal);
+    sizes.observe(card.parentElement);
+    return () => sizes.disconnect();
   }, [selected, character, draft?.enabled]);
 
   if (!active) return null;
@@ -33,9 +38,16 @@ function CageSceneGallery() {
   const choices = scenes.filter(item => character ? item.companion === character : !!item.companion === companions);
   const unchanged = preview.id === active.id;
   const options = draft || rotation?.config;
-  const changed = draft && Object.keys(draft).some(key => draft[key] !== rotation.config[key]);
+  const changed = draft && JSON.stringify(draft) !== JSON.stringify(rotation.config);
+  const skipped = options?.skipped || [];
+  const skipPreview = skipped.includes(preview.id);
+  const available = choices.filter(item => item !== preview && !skipped.includes(item.id));
+  function edit(value) {
+    setDraft({ ...options, ...value });
+  }
   function close() {
     if (saving) return;
+    setFailed(false);
     dialog.current?.close();
     select(null);
     setCharacter("");
@@ -68,7 +80,6 @@ function CageSceneGallery() {
   }
   function schedule() {
     if (!options) return null;
-    const edit = value => setDraft({ ...options, ...value });
     return h("div", { className: "scene-schedule" },
       h("button", { type: "button", role: "switch", "aria-checked": options.enabled,
         onClick: () => edit({ enabled: !options.enabled }) },
@@ -104,10 +115,10 @@ function CageSceneGallery() {
     }, name || "全部");
   }
   function surprise() {
-    const others = choices.filter(item => item !== preview);
-    select(pickContrastingScene(others, preview).id);
+    if (available.length) select(pickContrastingScene(available, preview).id);
   }
   return h(B.Fragment, null,
+    h(CageAgentSummary),
     h("button", {
       type: "button", ref: trigger, className: "cage-scene-trigger",
       "aria-haspopup": "dialog", "aria-label": "切换插画主题", title: active.name + " / 切换插画主题",
@@ -124,8 +135,10 @@ function CageSceneGallery() {
         h("button", { type: "button", className: "scene-close", "aria-label": "关闭图览", onClick: close }, "×")),
       h("button", {
         type: "button", key: preview.id, className: "scene-hero", "data-scene": preview.id,
+        "data-motion": options?.motion,
         "aria-label": "与插画互动", onClick: cageSceneSpark,
       }, h("span", { className: "scene-art" }),
+        h(CageAirPreview, { id: preview.id, intensity: options?.motion }),
         h("span", { className: "scene-invite", "aria-hidden": true }, "✦ " + (preview.artStyle || "轻触插画")),
         h("span", { className: "scene-caption", "aria-live": "polite" },
           h("strong", null, preview.name), h("span", null, preview.description))),
@@ -137,13 +150,26 @@ function CageSceneGallery() {
           "aria-pressed": preview.id === item.id, "aria-current": active === item ? "true" : undefined,
           onClick: () => select(item.id),
         }, item.artStyle ? h("img", { className: "scene-art", loading: "lazy", alt: "",
-          src: "/cage-lan/thumb-" + item.id + "-v2.webp" }) : h("span", { className: "scene-art" }),
+          src: "/cage-lan/thumb-" + item.id + "-v" + (item.revision || 2) + ".webp" }) : h("span", { className: "scene-art" }),
           h("span", { className: "scene-label" },
           character ? item.name.slice(character.length).trim() : item.name),
+          skipped.includes(item.id) && h("span", { className: "scene-skipped", title: "已跳过轮换" }, "跳过"),
           item === active && h("span", { className: "scene-tick", title: "当前主题", "aria-label": "当前主题" }, "✓")))),
+      options && h("div", { className: "scene-settings" },
+        h("div", { className: "scene-intensity", role: "group", "aria-label": "场景动效" },
+          h("span", null, "动效"),
+          [["off", "关闭"], ["soft", "轻柔"], ["full", "生动"]].map(([value, label]) =>
+            h("button", { key: value, type: "button", "aria-pressed": options.motion === value,
+              onClick: () => edit({ motion: value }) }, label))),
+        h("button", { type: "button", className: "scene-skip", "aria-pressed": skipPreview,
+          title: "跳过后仍可手动选择, 保存后生效", onClick: () => edit({
+            skipped: skipPreview ? skipped.filter(id => id !== preview.id) : [...skipped, preview.id],
+          }) }, skipPreview ? "恢复轮换" : "跳过此景")),
       schedule(),
       h("footer", null,
-        h("button", { type: "button", className: "scene-random", disabled: choices.length < 2, onClick: surprise },
+        changed && !unchanged && h("button", { type: "button", className: "scene-save-only",
+          disabled: loading || saving, onClick: () => { rotation.configure(options); close(); } }, "仅保存设置"),
+        h("button", { type: "button", className: "scene-random", disabled: !available.length, onClick: surprise },
           h("svg", { width: 16, height: 16, viewBox: "0 0 24 24", fill: "none", stroke: "currentColor",
             strokeWidth: 1.8, strokeLinecap: "round", strokeLinejoin: "round", "aria-hidden": true },
             h("path", { d: "M3 6h2c6 0 7 12 13 12h3m-3-3 3 3-3 3M3 18h2c6 0 7-12 13-12h3m-3-3 3 3-3 3" })), "换一张"),
@@ -156,6 +182,7 @@ function CageSceneGallery() {
 // Decorative feedback belongs only to the artwork. Never listen on a terminal.
 function cageSceneSpark(event) {
   const host = event.currentTarget;
+  if ((host.dataset.motion ?? document.documentElement.dataset.sceneMotion) === "off") return;
   if (!document.documentElement.dataset.cagePreset?.startsWith("herdr-") ||
       event.target.closest(".welcome-content") || document.documentElement.dataset.reducedMotion === "true" ||
       matchMedia("(prefers-reduced-motion: reduce)").matches) return;
@@ -165,6 +192,7 @@ function cageSceneSpark(event) {
   const burst = document.createElement("span");
   burst.className = "scene-spark";
   burst.dataset.effect = host.dataset.scene || document.documentElement.dataset.cagePreset;
+  burst.dataset.weather = cageWeather(burst.dataset.effect);
   burst.setAttribute("aria-hidden", "true");
   burst.style.setProperty("--x", x + host.scrollLeft + "px");
   burst.style.setProperty("--y", y + host.scrollTop + "px");

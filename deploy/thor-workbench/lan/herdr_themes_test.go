@@ -50,7 +50,7 @@ func TestHerdrPresetsAndArtwork(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, scene := range library {
-		wallpapers[scene.ID] = scene.ID + "-v2"
+		wallpapers[scene.ID] = strings.TrimSuffix(scene.artwork(), ".webp")
 	}
 	if err := json.Unmarshal(herdrPresets, &presets); err != nil || len(presets) != len(wallpapers) {
 		t.Fatalf("invalid Herdr presets: %v", err)
@@ -241,7 +241,7 @@ func TestSceneLibraryAssets(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, item := range library {
-		for _, file := range []string{item.ID + ".svg", item.ID + "-v2.webp", "thumb-" + item.ID + "-v2.webp"} {
+		for _, file := range []string{item.ID + ".svg", item.artwork(), "thumb-" + item.artwork()} {
 			req := httptest.NewRequest("GET", "https://"+testConfig.Listen+"/cage-lan/"+file, nil)
 			req.RemoteAddr = "192.168.50.25:50000"
 			rec := httptest.NewRecorder()

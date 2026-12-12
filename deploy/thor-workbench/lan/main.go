@@ -282,7 +282,7 @@ func lanHandler(c config, allowed []netip.Prefix, backend *url.URL, translator h
 			}
 			w.Header().Set("Content-Type", contentType)
 			w.Header().Set("Content-Length", fmt.Sprint(len(asset)))
-			if contentType == "font/woff2" || (contentType == "image/webp" && strings.HasSuffix(r.URL.Path, "-v2.webp")) {
+			if contentType == "font/woff2" || (contentType == "image/webp" && (strings.HasSuffix(r.URL.Path, "-v2.webp") || strings.HasSuffix(r.URL.Path, "-v3.webp"))) {
 				w.Header().Set("Cache-Control", "private, max-age=31536000, immutable")
 			}
 			if r.Method != http.MethodHead {
