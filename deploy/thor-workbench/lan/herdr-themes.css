@@ -1156,10 +1156,7 @@
     animation-duration: 6.4s; animation-delay: -2.2s; }
   canvas { position: absolute; left: 31.3076%; top: 13.8122%; width: 34.07%; height: 16.5746%; }
   .portrait-lids { visibility: hidden; }
-  span.portrait-lids { position: absolute; left: 22.0994%; width: 50.6446%; height: 22.7901%;
-    background: var(--herdr-lids) center / 100% 100% no-repeat; }
   &[data-blink] .portrait-lids { visibility: visible; }
-  &[data-blink] .portrait-eyes { visibility: hidden; }
   &[data-paused] * { animation-play-state: paused; transition: none; }
 }
 .live-portrait[data-pose=herdr-night] {
@@ -1288,7 +1285,6 @@
   .expression-pupil {
     position: absolute; inset: 0; background-image: var(--herdr-art); background-repeat: no-repeat;
   }
-  .expression-lid { opacity: 0; transition: opacity 55ms ease-out; }
   .expression-light {
     background: radial-gradient(circle, #fffffc 12%, #fff4cc96 40%, transparent 72%);
     opacity: .42;
@@ -1304,8 +1300,6 @@
     .expression-star { animation-duration: 4.6s; }
     .expression-light { opacity: .56; }
   }
-  &[data-blink] .expression-lid { opacity: 1; transition-duration: 38ms; }
-  &[data-blink] .expression-light { opacity: 0; }
   &[data-paused] .expression-rig { visibility: hidden; }
   &[data-paused] * { animation-play-state: paused; transition: none; }
 }

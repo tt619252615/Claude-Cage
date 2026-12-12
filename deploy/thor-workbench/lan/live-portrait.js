@@ -3,6 +3,7 @@
 const cagePortraitPoses = {
   "herdr-window": {
     eyeY: 318, tilt: -.32, lidTop: 180,
+    lids: [[425, 344, -.25, "#f8b89b"], [557, 297, -.33, "#ffc2a9"]],
     eyes: [
       ["M400 343 Q414 326 458 332 Q446 350 420 356 Q407 357 400 343Z", 423, 346, 16],
       ["M529 298 Q548 276 590 275 L596 280 Q580 299 540 309 Q532 307 529 298Z", 552, 298, 17],
@@ -10,6 +11,7 @@ const cagePortraitPoses = {
   },
   "herdr-night": {
     eyeY: 353, tilt: -.37, lidTop: 210,
+    lids: [[433, 374, -.22, "#ed9975"], [556, 323, -.42, "#ffb099"]],
     eyes: [
       ["M404 385 Q423 371 457 374 L463 380 Q446 395 425 396 Q413 395 404 385Z", 437, 377, 20],
       ["M523 349 Q541 316 597 305 Q593 330 561 337 L529 350Z", 561, 320, 23],
@@ -73,28 +75,91 @@ function cageEyeLayer(head, name) {
   return ctx;
 }
 
-// Draw closed lashes once. Each lid follows its own angle and skin tone.
-function cagePaintLids(head, lids) {
+// The upper lid travels farther and faster. Keep the eye corners anchored.
+const cageBlinkDuration = 320;
+function cageBlinkProgress(ms) {
+  if (ms <= 0 || ms >= cageBlinkDuration) return 0;
+  if (ms < 105) return .5 - .5 * Math.cos(Math.PI * ms / 105);
+  if (ms < 133) return 1;
+  const t = (ms - 133) / (cageBlinkDuration - 133);
+  return (1 - t) ** 2 * (1 + 2 * t);
+}
+
+// Draw around the shrinking aperture. The iris and its reflection stay underneath.
+function cageDrawLid(ctx, skin, closed) {
+  const top = -62 + 84 * closed;
+  const bottom = 47 - 25 * closed;
+  const edge = "M-57 -3 Q-12 " + top + " 53 4";
+  ctx.save();
+  ctx.globalAlpha = Math.min(1, closed * 2.7);
+  ctx.save();
+  ctx.clip(new Path2D("M-96 -96H96V96H-96Z " + edge + " Q-12 " + bottom + " -57 -3Z"), "evenodd");
+  ctx.scale(1, .66);
+  const tint = ctx.createRadialGradient(0, 0, 37, 0, 0, 90);
+  tint.addColorStop(0, skin);
+  tint.addColorStop(.28, skin);
+  tint.addColorStop(1, skin + "00");
+  ctx.fillStyle = tint;
+  ctx.fillRect(-96, -96, 192, 192);
+  ctx.restore();
+  ctx.save();
+  ctx.clip(new Path2D(edge + " V-70 H-57Z"));
+  const shadow = ctx.createRadialGradient(0, top / 2, 0, 0, top / 2, 55);
+  shadow.addColorStop(0, "#6d203242");
+  shadow.addColorStop(1, "#6d203200");
+  ctx.fillStyle = shadow;
+  ctx.fillRect(-57, -70, 110, 96);
+  ctx.restore();
+  ctx.fillStyle = "#48182d50";
+  ctx.fill(new Path2D("M-50 -12 Q-9 " + (top - 29) + " 41 -7 Q-8 " + (top - 25) + " -50 -12"));
+  ctx.fillStyle = "#5b253363";
+  ctx.fill(new Path2D("M-57 -3 Q-12 " + bottom + " 53 4 Q-14 " + (bottom + 4) + " -57 -3Z"));
+  ctx.fillStyle = "#30161b";
+  ctx.fill(new Path2D(edge + " Q-14 " + (top - 14) + " -57 -3Z"));
+  // Attach each lash to the same quadratic curve as the edge.
+  for (let i = 0; i < 6; i++) {
+    const t = .06 + i * .071, u = 1 - t;
+    const x = -57 * u * u - 24 * t * u + 53 * t * t;
+    const y = -3 * u * u + 2 * top * t * u + 4 * t * t;
+    ctx.save();
+    ctx.translate(x, y - 2);
+    ctx.rotate(.65 - 1.52 * closed + i * .08);
+    ctx.scale(1 - i * .09, 1);
+    ctx.fill(new Path2D("M4 2 Q-5 0 -12 -5 Q-6 2 2 4Z"));
+    ctx.restore();
+  }
+  ctx.restore();
+}
+
+function cagePaintLids(head, pose, id) {
   const ctx = cageEyeLayer(head, "portrait-lids");
   if (!ctx) return;
-  lids.forEach(([x, y, angle, skin], i) => {
-    ctx.save();
-    ctx.translate(x, y);
-    ctx.rotate(angle);
-    ctx.scale(i ? -1 : 1, .58);
-    const tint = ctx.createRadialGradient(0, 0, 30, 0, 0, 64);
-    tint.addColorStop(0, skin);
-    tint.addColorStop(.52, skin);
-    tint.addColorStop(1, skin + "00");
-    ctx.fillStyle = tint;
-    ctx.fillRect(-64, -64, 128, 128);
-    ctx.scale(1, 1 / .58);
-    ctx.fillStyle = "#ae51393d";
-    ctx.fill(new Path2D("M-45 -5 Q-10 -17 31 -6 Q-10 -14 -45 -5 M-50 0 Q-8 34 41 6 Q-10 17 -50 0"));
-    ctx.fillStyle = "#411b19";
-    ctx.fill(new Path2D("M-51 0 Q-17 17 41 6 Q-14 27 -51 0Z M-36 6 Q-41 8 -49 6 Q-40 11 -27 10Z M-27 9 Q-32 12 -38 12 Q-31 14 -20 12Z"));
-    ctx.restore();
-  });
+  let artwork;
+  if (pose.lidTop) {
+    artwork = new Image();
+    artwork.src = "/cage-lan/" + id + "-lids-v2.webp";
+  }
+  return closed => {
+    ctx.clearRect(340, 200, 370, 240);
+    if (!closed) return;
+    const blend = artwork?.naturalWidth ? Math.max(0, 1 - (1 - closed) * 16) : 0;
+    if (blend < 1) {
+      pose.lids.forEach(([x, y, angle, skin], i) => {
+        ctx.save();
+        ctx.translate(x, y);
+        ctx.rotate(angle);
+        ctx.scale(i ? -.80 : .71, .65);
+        cageDrawLid(ctx, skin, closed);
+        ctx.restore();
+      });
+    }
+    if (blend) {
+      ctx.save();
+      ctx.globalAlpha = blend;
+      ctx.drawImage(artwork, 240, pose.lidTop, 550, 330);
+      ctx.restore();
+    }
+  };
 }
 
 function cagePaintEyes(head, pose) {
@@ -163,19 +228,11 @@ function cageLivePortrait(host, id, intensity) {
   layer(head, "portrait-face");
   const paint = cagePaintEyes(head, pose);
   if (!paint) return;
-  let blinkFrame;
-  if (pose.lids) {
-    cagePaintLids(head, pose.lids);
-  } else {
-    const lids = layer(head, "portrait-lids");
-    lids.style.top = pose.lidTop / 1448 * 100 + "%";
-    blinkFrame = new Image();
-    blinkFrame.src = "/cage-lan/" + id + "-lids-v2.webp";
-  }
+  const paintLids = cagePaintLids(head, pose, id);
   const eyeX = (pose.eyes[0][1] + pose.eyes[1][1]) / (2 * 1086);
 
   return cageTrackPortrait(host, clip, stage, intensity, {
-    eyeX, eyeY: pose.eyeY / 1448, tilt: pose.tilt, paint, neck, blinkFrame, reach: 1,
+    eyeX, eyeY: pose.eyeY / 1448, tilt: pose.tilt, paint, neck, paintLids, reach: 1,
   });
 }
 
@@ -186,18 +243,27 @@ function cageTrackPortrait(host, clip, stage, intensity, pose) {
   const reduced = matchMedia("(prefers-reduced-motion: reduce)");
   const events = new AbortController();
   const { signal } = events;
-  const { eyeX, eyeY, reach, paint, neck, blinkFrame } = pose;
+  const { eyeX, eyeY, reach, paint, neck, paintLids } = pose;
   let visible = false, quiet = false, running = false;
   let blinkTimer, resumeTimer, returnTimer, frame;
   let targetX = 0, targetY = 0, gazeX = 0, gazeY = 0;
+  let blinkFrame;
   function blink() {
-    if (!running) return;
+    if (!running || !paintLids || stage.hasAttribute("data-blink")) return;
     clearTimeout(blinkTimer);
-    if (!blinkFrame || blinkFrame.naturalWidth) stage.toggleAttribute("data-blink", true);
-    blinkTimer = setTimeout(() => {
+    stage.toggleAttribute("data-blink", true);
+    const start = performance.now();
+    function tick(now) {
+      const elapsed = now - start;
+      paintLids(cageBlinkProgress(elapsed));
+      if (elapsed < cageBlinkDuration) {
+        blinkFrame = requestAnimationFrame(tick);
+        return;
+      }
       stage.removeAttribute("data-blink");
       blinkTimer = setTimeout(blink, 4100 + Math.random() * 5200);
-    }, 130);
+    }
+    blinkFrame = requestAnimationFrame(tick);
   }
   function follow() {
     frame = 0;
@@ -234,6 +300,8 @@ function cageTrackPortrait(host, clip, stage, intensity, pose) {
   function stop() {
     clearTimeout(returnTimer);
     clearTimeout(blinkTimer);
+    cancelAnimationFrame(blinkFrame);
+    if (stage.hasAttribute("data-blink")) paintLids(0);
     cancelAnimationFrame(frame);
     frame = 0;
     stage.removeAttribute("data-blink");

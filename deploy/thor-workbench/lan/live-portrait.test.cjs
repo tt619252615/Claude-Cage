@@ -65,18 +65,30 @@ test("gaze is centered at rest, bounded and scaled for every face angle", () => 
         assert.ok(Math.abs(target.x) <= 1 && Math.abs(target.y) <= 1);
       }
     }
-    if (pose.lids) {
-      assert.equal(pose.lids.length, pose.eyes.length);
-      for (const [x, y] of pose.lids) {
-        assert.ok(x - 64 >= 340 && x + 64 <= 710);
-        assert.ok(y - 52 >= 200 && y + 52 <= 440);
-      }
-    } else {
-      assert.ok(pose.lidTop > 0);
+    assert.equal(pose.lids.length, pose.eyes.length);
+    for (const [x, y] of pose.lids) {
+      assert.ok(x - 64 >= 340 && x + 64 <= 710);
+      assert.ok(y - 52 >= 200 && y + 52 <= 440);
     }
     for (const [, x, y, r] of pose.eyes) {
       assert.ok(x - 2*r > 340 && x + 2*r < 710);
       assert.ok(y - r > 200 && y + r < 440);
     }
+  }
+});
+
+test("eyelids close smoothly, briefly meet and open more slowly", () => {
+  const progress = context.cageBlinkProgress;
+  assert.equal(progress(-1), 0);
+  assert.equal(progress(0), 0);
+  assert.equal(progress(105), 1);
+  assert.equal(progress(133), 1);
+  assert.equal(progress(320), 0);
+  assert.equal(progress(500), 0);
+  assert.ok(progress(50) > 1 - progress(183));
+  for (let ms = 1; ms <= 320; ms++) {
+    const step = progress(ms) - progress(ms - 1);
+    assert.ok(ms <= 105 ? step >= 0 : step <= 0);
+    assert.ok(Math.abs(step) < .016);
   }
 });

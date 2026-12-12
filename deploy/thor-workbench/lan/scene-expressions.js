@@ -230,6 +230,7 @@ function cageSceneExpression(host, id, intensity) {
   const { place, follow } = cageMountRig(scene, id, intensity);
   const pupils = [];
   const highlights = [];
+  const lids = [];
   for (const [cx, cy, radius, skin, contour] of eyes) {
     // Keep the painted iris color and lashes. Only the pupil moves inside the aperture.
     const iris = document.createElement("span");
@@ -249,26 +250,23 @@ function cageSceneExpression(host, id, intensity) {
     const ctx = lid.getContext("2d");
     if (!ctx) { frame.remove(); return; }
     ctx.translate(96, 96);
-    // On profiles the far lid ends where the face meets the hair or background.
-    if (contour) ctx.clip(new Path2D(contour));
-    ctx.rotate(tilt * .7);
-    ctx.scale(1, .71);
-    const tint = ctx.createRadialGradient(0, 0, 46, 0, 0, 94);
-    tint.addColorStop(0, skin);
-    if (!contour) tint.addColorStop(.43, skin);
-    tint.addColorStop(1, skin + "00");
-    ctx.fillStyle = tint;
-    ctx.fillRect(-96, -96, 192, 192);
-    ctx.scale(eyes.length === 1 || cx === u ? -1 : 1, 1 / .71);
-    ctx.fillStyle = "#48182d44";
-    ctx.fill(new Path2D("M-50 -7 Q-9 -21 41 -7 Q-8 -16 -50 -7 M-60 -2 Q-12 38 51 4 Q-10 22 -60 -2"));
-    ctx.fillStyle = "#2b1620";
-    ctx.fill(new Path2D("M-61 -3 Q-17 16 53 4 Q-13 31 -61 -3Z M-48 4 Q-51 7 -60 6 Q-48 12 -34 10Z M-36 9 Q-41 13 -50 13 Q-39 16 -25 12Z"));
-    place(lid, cx, cy, radius * 3.5);
+    const mask = contour && new Path2D(contour);
+    lids.push(closed => {
+      // Clear before clipping so a profile's antialiased edge leaves no residue.
+      ctx.clearRect(-96, -96, 192, 192);
+      if (!closed) return;
+      ctx.save();
+      if (mask) ctx.clip(mask);
+      ctx.rotate(tilt * .7);
+      if (eyes.length === 1 || cx === u) ctx.scale(-1, 1);
+      cageDrawLid(ctx, skin, closed);
+      ctx.restore();
+    });
     const light = document.createElement("span");
     light.className = "expression-light";
     place(light, cx, cy, radius * .32);
     highlights.push(light);
+    place(lid, cx, cy, radius * 3.5);
   }
   const star = document.createElement("span");
   star.className = "expression-star";
@@ -286,5 +284,8 @@ function cageSceneExpression(host, id, intensity) {
   return cageTrackPortrait(host, frame, scene, intensity, {
     eyeX: (x + u) / (2 * 1672), eyeY: (y + v) / (2 * 941), tilt, paint,
     reach: .32,
+    paintLids(closed) {
+      for (const draw of lids) draw(closed);
+    },
   });
 }
