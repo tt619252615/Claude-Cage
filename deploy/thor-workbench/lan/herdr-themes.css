@@ -1,3 +1,20 @@
+/* Local copy of Microsoft Cascadia Mono. See /cage-lan/CascadiaMono-LICENSE.txt. */
+@font-face {
+  font-family: "Cage Cascadia Mono";
+  src: url("/cage-lan/CascadiaMono-2407.24.woff2") format("woff2");
+  font-weight: 200 700;
+  font-display: swap;
+}
+
+/* Match 13px code to the 14px UI without changing Latin cell measurements. */
+@font-face {
+  font-family: "Cage Han";
+  src: local("Microsoft YaHei UI"), local("Microsoft YaHei"), local("PingFang SC"),
+       local("Noto Sans CJK SC"), local("WenQuanYi Micro Hei");
+  unicode-range: U+2E80-9FFF, U+F900-FAFF, U+FF01-FF60;
+  size-adjust: 107%;
+}
+
 :root:is([data-cage-preset="herdr-rain"], [data-cage-preset="herdr-rain-original"], [data-cage-preset="herdr-window"], [data-cage-preset="herdr-night"]) {
   --herdr-wash: 25 38 51;
   --herdr-lilac: #dfc1d6;
@@ -634,6 +651,8 @@
     transparent calc(var(--herdr-rail-width) + 1px));
   [data-herdr-divider] { color: transparent !important; text-shadow: none; }
   [data-herdr-divider]:first-child { color: var(--cage-frame-rule) !important; }
+  [data-cage-herdr-tab-row] .xterm-bold,
+  .xterm-bold:has(~ [data-herdr-divider]) { font-weight: 600; }
   [data-cage-herdr-tab-row] > .xterm-bold:first-child,
   span.xterm-bold:first-child:has(~ [data-herdr-divider]) { color: var(--cage-highlight) !important; }
   span:has(~ [data-herdr-divider]):not(.xterm-cursor, .xterm-decoration-top) {
@@ -688,6 +707,7 @@
 
 /* Keep custom fonts and the xterm grid under Cage's own control. */
 :root[data-cage-default-font] {
+  .appearance-sample { font-family: inherit !important; }
   --cage-title-font: "Iowan Old Style", Georgia, "Songti SC", "Noto Serif CJK SC", "Source Han Serif SC", "STSong", "SimSun", serif;
   :is(.workspace-sidebar, .content-heading, .welcome, .status-bar, .settings-page, .menu, .account-menu, .modal, .inline-select-list, .icon-hint, #cage-web-translation) {
     font-family: "Segoe UI Variable Text", "Segoe UI", "PingFang SC", "Microsoft YaHei UI", "Noto Sans CJK SC", sans-serif;

@@ -16,9 +16,16 @@ const terminalInputBinding = "y.onData(e=>{n?re(e):g(()=>re(e)).catch(()=>{})});
 const terminalHistoryBinding = "N=!0,y.write(new Uint8Array(e.data),()=>{N=!1})"
 const terminalSocketBinding = "D.binaryType=`arraybuffer`,h.current=D;"
 const presetListStart = "Vn=[{id:`codex`"
+const resolvedTheme = "v=t[_+`Theme`];g.current=t,"
+const appearanceDeps = "[t,_,a]);let b=e=>"
+const themeEdit = "l=e=>r({...t,preset:`custom`,...e}),u=Zn(t,e)"
+const fontPlaceholder = "value:t.fonts.code,placeholder:`系统等宽字体`"
 const appearanceBinding = "e.dataset.theme=_,e.dataset.translucent="
 const trueColorBackground = "this._addStyle(h,`background-color:#${Hs((se>>>0).toString(16),`0`,6)}`);break;"
 const nativeRowPaint = "if(!t||!l)break;t.replaceChildren(...this._rowFactory.createRow(l,e,"
+
+//go:embed terminal-font.js
+var terminalFontJS string
 
 //go:embed theme-brand.js
 var themeBrandJS string
@@ -36,15 +43,7 @@ func patchSidebar(body []byte) []byte {
 		{"!!s.length&&(0,V.jsx)(cb,{tabs:d", "!!d.length&&(0,V.jsx)(cb,{tabs:d"},
 		{"s.length>pb&&(0,V.jsx)(`button`,{className:`project-session-toggle`", "cageMore&&(0,V.jsx)(`button`,{className:`project-session-toggle`"},
 	}
-	for _, change := range changes {
-		if bytes.Count(body, []byte(change[0])) != 1 {
-			return body
-		}
-	}
-	for _, change := range changes {
-		body = bytes.Replace(body, []byte(change[0]), []byte(change[1]), 1)
-	}
-	return body
+	return patchUniqueBindings(body, changes)
 }
 
 //go:embed herdr-presets.json
@@ -71,6 +70,31 @@ var herdrSentRowJS string
 //go:embed herdr-artwork.js
 var herdrArtworkJS string
 
+// Keep the native provider and settings intact on a bundle mismatch.
+func patchTerminalFont(body []byte) []byte {
+	changes := [][2]string{
+		{resolvedTheme, "v=(" + terminalFontJS + ")(B,t[_+`Theme`]);g.current=t,"},
+		// Refresh code previews when the font finishes loading.
+		{appearanceDeps, "[t,_,a,v]);let b=e=>"},
+		// A font edit should not discard the selected illustration.
+		{themeEdit, "l=e=>r({...t,preset:e.fonts&&t.preset?.startsWith(`herdr-`)?t.preset:`custom`,...e}),u=Zn(t,e)"},
+		{fontPlaceholder, "value:t.fonts.code,placeholder:t.preset?.startsWith(`herdr-`)?`Cascadia Mono (主题默认)`:`系统等宽字体`"},
+	}
+	return patchUniqueBindings(body, changes)
+}
+
+func patchUniqueBindings(body []byte, changes [][2]string) []byte {
+	for _, change := range changes {
+		if bytes.Count(body, []byte(change[0])) != 1 {
+			return body
+		}
+	}
+	for _, change := range changes {
+		body = bytes.Replace(body, []byte(change[0]), []byte(change[1]), 1)
+	}
+	return body
+}
+
 func patchTerminalBundle(r *http.Response) error {
 	if r.StatusCode != http.StatusOK || r.Request.Method != http.MethodGet {
 		return nil
@@ -87,6 +111,7 @@ func patchTerminalBundle(r *http.Response) error {
 		return fmt.Errorf("unexpected Cage terminal bundle")
 	}
 	body = patchSidebar(body)
+	body = patchTerminalFont(body)
 	var presets bytes.Buffer
 	if err := json.Compact(&presets, herdrPresets); err != nil {
 		return fmt.Errorf("invalid Herdr appearance presets: %w", err)

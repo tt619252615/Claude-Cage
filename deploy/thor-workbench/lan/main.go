@@ -48,6 +48,12 @@ var translationPanelCSS []byte
 //go:embed herdr-themes.css
 var herdrThemeCSS []byte
 
+//go:embed CascadiaMono-2407.24.woff2
+var terminalFont []byte
+
+//go:embed CascadiaMono-LICENSE.txt
+var terminalFontLicense []byte
+
 //go:embed herdr-*.webp
 var herdrImages embed.FS
 
@@ -234,6 +240,10 @@ func lanHandler(c config, allowed []netip.Prefix, backend *url.URL, translator h
 			asset, contentType = translationPanelJS, "text/javascript; charset=utf-8"
 		case webTranslationStylePath:
 			asset, contentType = translationPanelCSS, "text/css; charset=utf-8"
+		case "/cage-lan/CascadiaMono-2407.24.woff2":
+			asset, contentType = terminalFont, "font/woff2"
+		case "/cage-lan/CascadiaMono-LICENSE.txt":
+			asset, contentType = terminalFontLicense, "text/plain; charset=utf-8"
 		case herdrStylePath:
 			asset, contentType = herdrThemeCSS, "text/css; charset=utf-8"
 		default:
@@ -256,7 +266,7 @@ func lanHandler(c config, allowed []netip.Prefix, backend *url.URL, translator h
 			}
 			w.Header().Set("Content-Type", contentType)
 			w.Header().Set("Content-Length", fmt.Sprint(len(asset)))
-			if contentType == "image/webp" && strings.HasSuffix(r.URL.Path, "-v2.webp") {
+			if contentType == "font/woff2" || (contentType == "image/webp" && strings.HasSuffix(r.URL.Path, "-v2.webp")) {
 				w.Header().Set("Cache-Control", "private, max-age=31536000, immutable")
 			}
 			if r.Method != http.MethodHead {

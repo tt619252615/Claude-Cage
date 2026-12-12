@@ -136,3 +136,41 @@ func TestThemeIconsServedLocally(t *testing.T) {
 		}
 	}
 }
+
+func TestTerminalFontPatchIsAtomic(t *testing.T) {
+	anchors := []string{resolvedTheme, appearanceDeps, themeEdit, fontPlaceholder}
+	body := strings.Join(anchors, "\n")
+	patched := string(patchTerminalFont([]byte(body)))
+	if !strings.Contains(patched, "function useCageTerminalFont(") || !strings.Contains(patched, "preset:e.fonts&&") || !strings.Contains(patched, "[t,_,a,v]") {
+		t.Fatal("terminal font and appearance settings must change together")
+	}
+	for _, anchor := range anchors {
+		for _, invalid := range []string{body + anchor, strings.Replace(body, anchor, "", 1)} {
+			if string(patchTerminalFont([]byte(invalid))) != invalid {
+				t.Fatalf("partial font patch for absent or duplicate %q", anchor)
+			}
+		}
+	}
+}
+
+func TestTerminalFontAssets(t *testing.T) {
+	h := testHandler(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		t.Fatalf("unexpected font request to backend")
+	}))
+	for _, asset := range []struct{ file, mime, prefix string }{
+		{"CascadiaMono-2407.24.woff2", "font/woff2", "wOF2"},
+		{"CascadiaMono-LICENSE.txt", "text/plain", "Copyright"},
+	} {
+		path := "/cage-lan/" + asset.file
+		if !bytes.Contains(herdrThemeCSS, []byte(path)) {
+			t.Errorf("missing CSS reference to %s", path)
+		}
+		req := httptest.NewRequest("GET", "https://"+testConfig.Listen+path, nil)
+		req.RemoteAddr = "192.168.50.25:50000"
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, req)
+		if w.Code != 200 || !strings.HasPrefix(w.Header().Get("Content-Type"), asset.mime) || !bytes.HasPrefix(w.Body.Bytes(), []byte(asset.prefix)) {
+			t.Errorf("invalid response for %s", path)
+		}
+	}
+}
