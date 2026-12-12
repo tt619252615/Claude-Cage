@@ -5,25 +5,18 @@
 }
 
 :root[data-cage-preset="herdr-rain"] {
-  --avatar-crop: 91.5% 45% / 592%;
   --cage-highlight: #f5ab93;
   --cage-gold: #f2c98e;
   --cage-base: #1b1926;
-  --portrait-size: 584px;
-  --portrait-position: right -10px top -110px;
   --herdr-art: url("/cage-lan/herdr-rain-refined-v2.webp");
 }
 :root[data-cage-preset="herdr-rain-original"] {
-  --avatar-crop: 91% 45% / 538%;
   --cage-highlight: #98cec9;
   --cage-gold: #f3d1a0;
   --cage-base: #122b35;
-  --portrait-size: 384px;
-  --portrait-position: right -10px top -62px;
   --herdr-art: url("/cage-lan/herdr-rain.webp");
 }
 :root[data-cage-preset="herdr-window"] {
-  --avatar-crop: 42% 0 / 185%;
   --cage-highlight: #a6d8b9;
   --cage-gold: #f4cb93;
   --cage-base: #152e2a;
@@ -33,7 +26,6 @@
   --herdr-wash: 25 45 44;
 }
 :root[data-cage-preset="herdr-night"] {
-  --avatar-crop: 47% 4% / 182%;
   --cage-highlight: #c9b6fc;
   --cage-gold: #f7d597;
   --cage-base: #211e38;
@@ -44,12 +36,9 @@
 }
 
 :root[data-cage-preset="herdr-amber"] {
-  --avatar-crop: 88% 7% / 395%;
   --cage-highlight: #edac73;
   --cage-gold: #ffda96;
   --cage-base: #341f20;
-  --portrait-size: 320px;
-  --portrait-position: right 6px top -7px;
   --herdr-art: url("/cage-lan/herdr-amber.webp");
   --herdr-wash: 53 40 38;
   --herdr-lilac: #e0b6db;
@@ -283,7 +272,6 @@
 }
 
 :root[data-cage-preset^="herdr-"] {
-  --cage-portrait: var(--herdr-figure, var(--herdr-art));
   --cage-title-font: var(--ui-font-family);
   --cage-glow: color-mix(in srgb, var(--cage-highlight) 21%, transparent);
   --cage-frame-rule: color-mix(in srgb, var(--cage-gold) 17%, transparent);
@@ -475,10 +463,12 @@
       content: "";
       position: absolute;
       z-index: -1;
-      inset: 0 auto 0 68%;
+      left: calc(68% - 72px);
+      top: 0;
       width: 144px;
-      transform: translateX(-50%);
-      background: var(--cage-portrait) var(--portrait-position, center top 6px) / var(--portrait-size, 100%) auto no-repeat;
+      height: 108px;
+      image-rendering: auto;
+      background: var(--cage-portraits, none) left top / 144px 172px no-repeat;
       mask-image: radial-gradient(ellipse 51% 60% at 50% 45%, black 64%, transparent 100%);
       pointer-events: none;
     }
@@ -491,16 +481,22 @@
       color: var(--cage-text);
     }
     .sidebar-top > .icon-button:hover { background: var(--cage-current); }
-    .sidebar-brand { gap: 6px; font-size: min(1.68rem, 24px); letter-spacing: -.025em; }
+    .sidebar-brand { gap: 6px; font-weight: 500; font-size: min(1.68rem, 24px); letter-spacing: -.025em; }
     @media (max-width: 1050px) {
       .sidebar-brand { font-size: min(1.42rem, 20px); }
       .sidebar-brand .brand-logo { width: 27px; height: 27px; }
     }
     .sidebar-brand .guest-system-icon {
       position: absolute;
-      right: 17px;
-      top: 48px;
-      color: var(--cage-text);
+      right: 12px;
+      top: 47px;
+      width: 24px;
+      height: 24px;
+      padding: 5px;
+      border-radius: 50%;
+      color: var(--cage-gold);
+      background: var(--cage-rail);
+      box-shadow: 0 0 0 1px var(--cage-frame-rule);
     }
     .sidebar-navigation { padding-top: 3px; }
   }
@@ -756,6 +752,17 @@
   }
 }
 
+/* The portrait sheet holds the 144x108 banner above the two account sizes. */
+:root[data-cage-portraits] .account-avatar:not(:has(img)) {
+  width: 36px;
+  height: 36px;
+  image-rendering: auto;
+  background: var(--cage-portraits) left bottom / 144px 172px no-repeat var(--cage-current);
+  box-shadow: inset 0 0 0 1px var(--cage-frame-rule), 0 0 0 1px var(--cage-gold);
+  color: transparent;
+  &.large { width: 64px; height: 64px; background-position: right bottom; }
+}
+
 /* Shared chrome for pages opened from the sidebar, including portalled menus.
    Keep the terminal palette, safety messages and user-defined theme samples intact. */
 :root[data-cage-preset^="herdr-"] body {
@@ -793,11 +800,7 @@
   :is(.menu, .account-menu) button:not(:disabled):is(:hover, :focus-visible) { background: var(--hover); }
   .menu kbd, .menu svg, .account-menu-label, .account-menu button:not(.danger) > svg { color: var(--cage-gold); }
   /* The account still owns its name and any uploaded photo. */
-  .account-avatar:not(:has(img)) {
-    background: var(--cage-portrait) var(--avatar-crop) auto no-repeat, var(--cage-current);
-    box-shadow: inset 0 0 0 1px var(--cage-frame-rule), 0 0 0 1px var(--cage-gold);
-    color: transparent;
-  }
+  .account-trigger .account-avatar { width: 36px; height: 36px; }
   .account-trigger:is(:hover, :focus-visible, [aria-expanded="true"]) .account-avatar {
     outline: 1px solid var(--cage-highlight);
     outline-offset: 2px;
