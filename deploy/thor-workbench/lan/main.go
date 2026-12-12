@@ -34,8 +34,6 @@ const terminalPastePath = "/cage-lan/terminal-paste.js"
 const webTranslationPath = "/cage-lan/translate"
 const webTranslationScriptPath = "/cage-lan/translation-panel.js"
 const webTranslationStylePath = "/cage-lan/translation-panel.css"
-const swallowPath = "/cage-lan/paper-swallow.svg"
-const starlightPath = "/cage-lan/starlight.svg"
 const herdrStylePath = "/cage-lan/herdr-themes.css"
 
 //go:embed terminal-paste.js
@@ -47,20 +45,14 @@ var translationPanelJS []byte
 //go:embed translation-panel.css
 var translationPanelCSS []byte
 
-//go:embed starlight.svg
-var starlight []byte
-
-//go:embed paper-swallow.svg
-var paperSwallow []byte
-
 //go:embed herdr-themes.css
 var herdrThemeCSS []byte
 
 //go:embed herdr-*.webp
 var herdrImages embed.FS
 
-//go:embed claude.svg codex.svg
-var herdrAgentIcons embed.FS
+//go:embed claude.svg codex.svg starlight.svg paper-swallow.svg window.svg moon.svg letter.svg book.svg
+var workbenchIcons embed.FS
 
 type config struct {
 	Listen     string         `json:"listen"`
@@ -242,19 +234,18 @@ func lanHandler(c config, allowed []netip.Prefix, backend *url.URL, translator h
 			asset, contentType = translationPanelJS, "text/javascript; charset=utf-8"
 		case webTranslationStylePath:
 			asset, contentType = translationPanelCSS, "text/css; charset=utf-8"
-		case starlightPath:
-			asset, contentType = starlight, "image/svg+xml"
-		case swallowPath:
-			asset, contentType = paperSwallow, "image/svg+xml"
 		case herdrStylePath:
 			asset, contentType = herdrThemeCSS, "text/css; charset=utf-8"
-		case "/cage-lan/claude.svg", "/cage-lan/codex.svg":
-			asset, _ = herdrAgentIcons.ReadFile(path.Base(r.URL.Path))
-			contentType = "image/svg+xml"
 		default:
-			if name, ok := strings.CutPrefix(r.URL.Path, "/cage-lan/"); ok && !strings.Contains(name, "/") && strings.HasSuffix(name, ".webp") {
-				asset, _ = herdrImages.ReadFile(name)
-				contentType = "image/webp"
+			if name, ok := strings.CutPrefix(r.URL.Path, "/cage-lan/"); ok && !strings.Contains(name, "/") {
+				switch path.Ext(name) {
+				case ".svg":
+					asset, _ = workbenchIcons.ReadFile(name)
+					contentType = "image/svg+xml"
+				case ".webp":
+					asset, _ = herdrImages.ReadFile(name)
+					contentType = "image/webp"
+				}
 			}
 		}
 		if asset != nil {
@@ -296,7 +287,6 @@ func injectTerminalPaste(r *http.Response) error {
 	// Load before Cage's module so the capture handler runs before xterm's keys.
 	script := `<script src="` + terminalPastePath + `"></script><script src="` + webTranslationScriptPath + `"></script><link rel="stylesheet" href="` + webTranslationStylePath + `">`
 	html := strings.Replace(string(body), "<head>", "<head>"+script+`<link rel="stylesheet" href="`+herdrStylePath+`">`, 1)
-	html = strings.Replace(html, `type="image/png" href="/cage.png"`, `type="image/svg+xml" href="`+swallowPath+`"`, 1)
 	r.Body = io.NopCloser(strings.NewReader(html))
 	r.ContentLength = int64(len(html))
 	r.Header.Set("Content-Length", fmt.Sprint(len(html)))

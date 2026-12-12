@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 48 48">
+  <title>Cage</title>
+  <path fill="#8bcbb6" d="M6 40V21a18 18 0 1 1 36 0v19Z"/>
+  <path fill="#254c47" d="M10 37V21a14 14 0 1 1 28 0v16Z"/>
+  <path fill="#aedbba" d="M22 5h4v33h-4zM8 20h32v3H8z"/>
+  <path fill="#f9d79f" d="M3 39h42v5H3zM35 2l2.7 8.3L46 13l-8.3 2.7L35 24l-2.7-8.3L24 13l8.3-2.7Z"/>
+</svg>

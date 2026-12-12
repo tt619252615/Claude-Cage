@@ -39,3 +39,31 @@ test("unavailable storage leaves the toggle usable", () => {
   assert.equal(sidebar.toggle["aria-pressed"], false);
   sidebar.toggle.onClick();
 });
+
+test("folder navigation moves focus only, leaving menu and terminal keys alone", () => {
+  const { navigateProjects } = render({ getItem: () => null });
+  let focused = 0;
+  const folders = [0, 1, 2].map(id => ({
+    matches: selector => selector === ".project-disclosure",
+    focus: () => { focused = id; },
+  }));
+  function press(key, extra) {
+    let handled = false;
+    navigateProjects({ key, target: folders[focused], currentTarget: { querySelectorAll: () => folders },
+      preventDefault: () => { handled = true; }, ...extra });
+    return handled;
+  }
+  assert.equal(press("ArrowDown"), true);
+  assert.equal(focused, 1);
+  press("End");
+  press("ArrowDown");
+  assert.equal(focused, 2);
+  press("ArrowUp");
+  assert.equal(focused, 1);
+  press("Home");
+  assert.equal(focused, 0);
+  assert.equal(press("Enter"), false);
+  assert.equal(press("ArrowDown", { ctrlKey: true }), false);
+  assert.equal(press("ArrowDown", { target: { matches: () => false } }), false);
+  assert.equal(focused, 0);
+});

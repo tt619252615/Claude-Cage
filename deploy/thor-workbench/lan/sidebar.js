@@ -18,6 +18,20 @@ function cageSidebar(React, jsx) {
     },
   });
 
+  function navigateProjects(event) {
+    if (event.defaultPrevented || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey ||
+        event.nativeEvent?.isComposing || !event.target.matches(".project-disclosure")) return;
+    if (!["ArrowUp", "ArrowDown", "Home", "End"].includes(event.key)) return;
+    const projects = Array.from(event.currentTarget.querySelectorAll(".project-disclosure:enabled"));
+    const current = projects.indexOf(event.target);
+    if (current < 0) return;
+    const last = projects.length - 1;
+    const next = event.key === "Home" ? 0 : event.key === "End" ? last :
+      current + (event.key === "ArrowUp" ? -1 : 1);
+    event.preventDefault();
+    projects[Math.min(last, Math.max(0, next))].focus();
+  }
+
   function projectRows(rows, expanded, limit) {
     // Keep native row order and IDs for drag, resume and archive. Only history is paged.
     let count = 0;
@@ -35,5 +49,5 @@ function cageSidebar(React, jsx) {
     }
     return { visible, more: count > limit };
   }
-  return { toggle, projectRows };
+  return { toggle, projectRows, navigateProjects };
 }

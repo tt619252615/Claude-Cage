@@ -20,6 +20,9 @@ const appearanceBinding = "e.dataset.theme=_,e.dataset.translucent="
 const trueColorBackground = "this._addStyle(h,`background-color:#${Hs((se>>>0).toString(16),`0`,6)}`);break;"
 const nativeRowPaint = "if(!t||!l)break;t.replaceChildren(...this._rowFactory.createRow(l,e,"
 
+//go:embed theme-brand.js
+var themeBrandJS string
+
 //go:embed sidebar.js
 var sidebarJS string
 
@@ -27,6 +30,7 @@ var sidebarJS string
 func patchSidebar(body []byte) []byte {
 	changes := [][2]string{
 		{"let Ee=he(),[De,Oe]=(0,B.useState)({})", "let cageSidebarView=(" + sidebarJS + ")(B,V.jsx),Ee=he(),[De,Oe]=(0,B.useState)({})"},
+		{"className:`sidebar-scroll`,children:[", "className:`sidebar-scroll`,onKeyDown:cageSidebarView.navigateProjects,children:["},
 		{"className:`sidebar-section-actions`,children:[u&&", "className:`sidebar-section-actions`,children:[cageSidebarView.toggle,u&&"},
 		{"d=u?s:s.slice(0,pb)", "{visible:d,more:cageMore}=cageSidebarView.projectRows(s,u,pb)"},
 		{"!!s.length&&(0,V.jsx)(cb,{tabs:d", "!!d.length&&(0,V.jsx)(cb,{tabs:d"},
@@ -88,7 +92,7 @@ func patchTerminalBundle(r *http.Response) error {
 		return fmt.Errorf("invalid Herdr appearance presets: %w", err)
 	}
 	body = bytes.Replace(body, []byte(presetListStart), []byte("Vn=[..."+presets.String()+",{id:`codex`"), 1)
-	body = bytes.Replace(body, []byte(appearanceBinding), []byte("e.dataset.cagePreset=v.preset,"+appearanceBinding), 1)
+	body = bytes.Replace(body, []byte(appearanceBinding), []byte("e.dataset.cagePreset=v.preset,("+themeBrandJS+")(e,v),"+appearanceBinding), 1)
 	// An unfamiliar renderer keeps its own paint. This cosmetic hook is optional.
 	if bytes.Count(body, []byte(trueColorBackground)) == 1 && bytes.Count(body, []byte(nativeRowPaint)) == 1 {
 		markPadding := "se===0x373737&&!N&&!te&&!re&&!P&&(" + herdrMessagePaddingJS +

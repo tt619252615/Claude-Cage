@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 48 48">
+  <title>Cage</title>
+  <path fill="#699aaa" d="M3 19 24 4l21 15v23H3Z"/>
+  <path fill="#ffe6bb" d="M10 11h28v23H10Z"/>
+  <path fill="#79bac7" d="M3 18 24 31l21-13v24H3Z"/>
+  <path fill="#bee7df" d="m3 42 21-16 21 16Z"/>
+  <path fill="#faf2cf" d="m37 1 2.6 7.4L47 11l-7.4 2.6L37 21l-2.6-7.4L27 11l7.4-2.6Z"/>
+  <circle cx="24" cy="30" r="5" fill="#d47d60"/>
+</svg>

@@ -77,7 +77,7 @@ func TestHerdrAppearanceHookRequiresKnownBundle(t *testing.T) {
 			t.Fatal(err)
 		}
 		body, err := io.ReadAll(r.Body)
-		if err != nil || !bytes.Contains(body, []byte("e.dataset.cagePreset=v.preset")) || !bytes.Contains(body, []byte(`"id":"herdr-window"`)) || !bytes.Contains(body, []byte(`"id":"herdr-night"`)) || !bytes.Contains(body, []byte("function cageHerdrArtwork(")) {
+		if err != nil || !bytes.Contains(body, []byte("function cageThemeBrand(")) || !bytes.Contains(body, []byte("e.dataset.cagePreset=v.preset")) || !bytes.Contains(body, []byte(`"id":"herdr-window"`)) || !bytes.Contains(body, []byte(`"id":"herdr-night"`)) || !bytes.Contains(body, []byte("function cageHerdrArtwork(")) {
 			t.Fatal("bundle did not expose native appearance presets and artwork")
 		}
 	}
@@ -102,6 +102,7 @@ func TestMessagePaddingFallsBackToNativePaint(t *testing.T) {
 func TestSidebarPatchIsAtomic(t *testing.T) {
 	anchors := []string{
 		"let Ee=he(),[De,Oe]=(0,B.useState)({})",
+		"className:`sidebar-scroll`,children:[",
 		"className:`sidebar-section-actions`,children:[u&&",
 		"d=u?s:s.slice(0,pb)",
 		"!!s.length&&(0,V.jsx)(cb,{tabs:d",
@@ -117,6 +118,21 @@ func TestSidebarPatchIsAtomic(t *testing.T) {
 			if string(patchSidebar([]byte(other))) != other {
 				t.Fatalf("partial sidebar patch for absent or duplicate %q", anchor)
 			}
+		}
+	}
+}
+
+func TestThemeIconsServedLocally(t *testing.T) {
+	h := testHandler(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		t.Fatalf("unexpected upstream request for %s", r.URL.Path)
+	}))
+	for _, name := range []string{"paper-swallow", "window", "moon", "letter", "book", "starlight", "claude", "codex"} {
+		r := httptest.NewRequest("GET", "https://"+testConfig.Listen+"/cage-lan/"+name+".svg", nil)
+		r.RemoteAddr = "192.168.50.25:50000"
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, r)
+		if w.Code != http.StatusOK || w.Header().Get("Content-Type") != "image/svg+xml" || !strings.HasPrefix(w.Body.String(), "<svg") {
+			t.Errorf("invalid SVG for %s", name)
 		}
 	}
 }
