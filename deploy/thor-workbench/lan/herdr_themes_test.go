@@ -19,6 +19,10 @@ func TestHerdrPresetsAndArtwork(t *testing.T) {
 		}
 	}
 	wallpapers := map[string]string{
+		"herdr-blossom":  "herdr-blossom-v2",
+		"herdr-tide":     "herdr-tide-v2",
+		"herdr-maple":    "herdr-maple-v2",
+		"herdr-aria":     "herdr-aria-v2",
 		"herdr-snow":     "herdr-snow-v2",
 		"herdr-lotus":    "herdr-lotus-v2",
 		"herdr-sea":      "herdr-sea-v2",
@@ -134,7 +138,7 @@ func TestThemeIconsServedLocally(t *testing.T) {
 	h := testHandler(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		t.Fatalf("unexpected upstream request for %s", r.URL.Path)
 	}))
-	for _, name := range []string{"snowflake", "firefly", "sail", "cube", "orbit", "twins", "whale", "lantern", "paper-swallow", "window", "moon", "letter", "book", "starlight", "claude", "codex"} {
+	for _, name := range []string{"sakura", "beacon", "maple", "note", "snowflake", "firefly", "sail", "cube", "orbit", "twins", "whale", "lantern", "paper-swallow", "window", "moon", "letter", "book", "starlight", "claude", "codex"} {
 		r := httptest.NewRequest("GET", "https://"+testConfig.Listen+"/cage-lan/"+name+".svg", nil)
 		r.RemoteAddr = "192.168.50.25:50000"
 		w := httptest.NewRecorder()

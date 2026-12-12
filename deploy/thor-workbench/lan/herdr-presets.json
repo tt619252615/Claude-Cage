@@ -219,6 +219,118 @@
     }
   },
   {
+    "id": "herdr-blossom",
+    "name": "樱桥花信",
+    "group": "阅读",
+    "description": "风从桥那头来, 一瓣晚樱轻轻贴上她的脸颊.",
+    "dark": {
+      "accent": "#ffacc5",
+      "surface": "#2c1d31",
+      "ink": "#ffeff4",
+      "contrast": 60,
+      "colors": {
+        "chrome": "#39263a", "chromeDark": "#2c1d31", "sidebar": "#342337", "sidebarInk": "#ffeff4",
+        "toolbar": "#372438", "toolbarInk": "#ffeff4", "strong": "#fff8f3", "muted": "#c0b0ba",
+        "line": "#614156", "input": "#3d283d", "button": "#ffacc5", "buttonInk": "#2c1d31",
+        "accentInk": "#2c1d31", "focus": "#ffacc5", "link": "#ffacc5", "hover": "#452e43",
+        "selected": "#563a4f", "selection": "#724c62", "success": "#b1e0b8", "warning": "#f4d395",
+        "danger": "#ffaba4", "inactive": "#b57a91"
+      },
+      "terminal": {
+        "background": "#2c1d31", "foreground": "#ffeff4", "cursor": "#ffacc5", "cursorAccent": "#2c1d31",
+        "selectionBackground": "#724c62", "black": "#342337", "red": "#f0a998", "green": "#b1cd96",
+        "yellow": "#edc58c", "blue": "#b7bbee", "magenta": "#ffadd7", "cyan": "#bacdd4",
+        "white": "#ffeff4", "brightBlack": "#b57a91", "brightRed": "#ffccba", "brightGreen": "#d8efbb",
+        "brightYellow": "#f5dda4", "brightBlue": "#bbd9e7", "brightMagenta": "#dfc1d6", "brightCyan": "#b9e5d6",
+        "brightWhite": "#fff8f3"
+      }
+    }
+  },
+  {
+    "id": "herdr-tide",
+    "name": "晴岬海风",
+    "group": "阅读",
+    "description": "白帆刚绕过灯塔, 她笑着按住了草帽.",
+    "dark": {
+      "accent": "#89e0ec",
+      "surface": "#102939",
+      "ink": "#e9f9fb",
+      "contrast": 60,
+      "colors": {
+        "chrome": "#173444", "chromeDark": "#102939", "sidebar": "#153040", "sidebarInk": "#e9f9fb",
+        "toolbar": "#163242", "toolbarInk": "#e9f9fb", "strong": "#fffaef", "muted": "#a8bbc1",
+        "line": "#2e5766", "input": "#1a3847", "button": "#89e0ec", "buttonInk": "#102939",
+        "accentInk": "#102939", "focus": "#89e0ec", "link": "#89e0ec", "hover": "#1f3f4e",
+        "selected": "#284e5d", "selection": "#386574", "success": "#b1e0b8", "warning": "#f4d395",
+        "danger": "#ffaba4", "inactive": "#5fa0ad"
+      },
+      "terminal": {
+        "background": "#102939", "foreground": "#e9f9fb", "cursor": "#89e0ec", "cursorAccent": "#102939",
+        "selectionBackground": "#386574", "black": "#153040", "red": "#f0a998", "green": "#b1cd96",
+        "yellow": "#edc58c", "blue": "#9ac8f8", "magenta": "#dcbce3", "cyan": "#8de1e3",
+        "white": "#e9f9fb", "brightBlack": "#5fa0ad", "brightRed": "#ffccba", "brightGreen": "#d8efbb",
+        "brightYellow": "#f5dda4", "brightBlue": "#bbd9e7", "brightMagenta": "#dfc1d6", "brightCyan": "#b9e5d6",
+        "brightWhite": "#fffaef"
+      }
+    }
+  },
+  {
+    "id": "herdr-maple",
+    "name": "枫庭猫眠",
+    "group": "阅读",
+    "description": "茶还温着, 怀里的小猫先打起了呼噜.",
+    "dark": {
+      "accent": "#ffb47d",
+      "surface": "#30201c",
+      "ink": "#fff1e6",
+      "contrast": 60,
+      "colors": {
+        "chrome": "#3c2922", "chromeDark": "#30201c", "sidebar": "#382620", "sidebarInk": "#fff1e6",
+        "toolbar": "#3a2721", "toolbarInk": "#fff1e6", "strong": "#fff9ef", "muted": "#c1b2a9",
+        "line": "#644534", "input": "#412c24", "button": "#ffb47d", "buttonInk": "#30201c",
+        "accentInk": "#30201c", "focus": "#ffb47d", "link": "#ffb47d", "hover": "#493228",
+        "selected": "#593e2f", "selection": "#74513c", "success": "#b1e0b8", "warning": "#f4d395",
+        "danger": "#ffaba4", "inactive": "#b7805b"
+      },
+      "terminal": {
+        "background": "#30201c", "foreground": "#fff1e6", "cursor": "#ffb47d", "cursorAccent": "#30201c",
+        "selectionBackground": "#74513c", "black": "#382620", "red": "#f0a998", "green": "#b1cd96",
+        "yellow": "#edc58c", "blue": "#b7bddc", "magenta": "#ffafc2", "cyan": "#bad0b9",
+        "white": "#fff1e6", "brightBlack": "#b7805b", "brightRed": "#ffccba", "brightGreen": "#d8efbb",
+        "brightYellow": "#f5dda4", "brightBlue": "#bbd9e7", "brightMagenta": "#dfc1d6", "brightCyan": "#b9e5d6",
+        "brightWhite": "#fff9ef"
+      }
+    }
+  },
+  {
+    "id": "herdr-aria",
+    "name": "紫夜弦歌",
+    "group": "阅读",
+    "description": "剧院的灯光渐暗, 她拉响了第一句旋律.",
+    "dark": {
+      "accent": "#d1b2ff",
+      "surface": "#231c38",
+      "ink": "#f6f0ff",
+      "contrast": 60,
+      "colors": {
+        "chrome": "#2d2544", "chromeDark": "#231c38", "sidebar": "#2a2240", "sidebarInk": "#f6f0ff",
+        "toolbar": "#2c2442", "toolbarInk": "#f6f0ff", "strong": "#fff7ef", "muted": "#b7b0c3",
+        "line": "#4e426a", "input": "#312848", "button": "#d1b2ff", "buttonInk": "#231c38",
+        "accentInk": "#231c38", "focus": "#d1b2ff", "link": "#d1b2ff", "hover": "#382e50",
+        "selected": "#463a60", "selection": "#5c4e7a", "success": "#b1e0b8", "warning": "#f4d395",
+        "danger": "#ffaba4", "inactive": "#947eb9"
+      },
+      "terminal": {
+        "background": "#231c38", "foreground": "#f6f0ff", "cursor": "#d1b2ff", "cursorAccent": "#231c38",
+        "selectionBackground": "#5c4e7a", "black": "#2a2240", "red": "#f0a998", "green": "#b1cd96",
+        "yellow": "#edc58c", "blue": "#acbcfd", "magenta": "#f1aee9", "cyan": "#a9cfeb",
+        "white": "#f6f0ff", "brightBlack": "#947eb9", "brightRed": "#ffccba", "brightGreen": "#d8efbb",
+        "brightYellow": "#f5dda4", "brightBlue": "#bbd9e7", "brightMagenta": "#dfc1d6", "brightCyan": "#b9e5d6",
+        "brightWhite": "#fff7ef"
+      }
+    }
+  },
+  {
     "id": "herdr-gpt",
     "name": "GPT 绿意工坊",
     "group": "阅读",

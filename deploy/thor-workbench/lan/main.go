@@ -62,6 +62,7 @@ var terminalFontLicense []byte
 //go:embed herdr-*.webp
 var herdrImages embed.FS
 
+//go:embed sakura.svg beacon.svg maple.svg note.svg
 //go:embed snowflake.svg firefly.svg sail.svg cube.svg orbit.svg twins.svg whale.svg lantern.svg
 //go:embed claude.svg codex.svg starlight.svg paper-swallow.svg window.svg moon.svg letter.svg book.svg
 var workbenchIcons embed.FS

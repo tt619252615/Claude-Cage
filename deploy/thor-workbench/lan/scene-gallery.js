@@ -11,9 +11,12 @@ function CageSceneGallery() {
   const preview = scenes.find(item => item.id === selected) || active;
   B.useLayoutEffect(() => {
     const panel = dialog.current;
-    if (!panel || panel.open) return;
-    panel.showModal();
-    panel.querySelector(".scene-choice[aria-pressed=true]")?.focus({ preventScroll: true });
+    if (!panel) return;
+    const opening = !panel.open;
+    if (opening) panel.showModal();
+    const card = panel.querySelector(".scene-choice[aria-pressed=true]");
+    if (opening) card?.focus({ preventScroll: true });
+    card?.scrollIntoView({ block: "nearest" });
   }, [selected]);
 
   if (!active) return null;
