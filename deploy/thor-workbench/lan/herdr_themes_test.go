@@ -241,7 +241,11 @@ func TestSceneLibraryAssets(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, item := range library {
-		for _, file := range []string{item.ID + ".svg", item.artwork(), "thumb-" + item.artwork()} {
+		detail := "thumb-" + item.artwork()
+		if item.Layered {
+			detail = item.ID + "-figure-v2.webp"
+		}
+		for _, file := range []string{item.ID + ".svg", item.artwork(), detail} {
 			req := httptest.NewRequest("GET", "https://"+testConfig.Listen+"/cage-lan/"+file, nil)
 			req.RemoteAddr = "192.168.50.25:50000"
 			rec := httptest.NewRecorder()

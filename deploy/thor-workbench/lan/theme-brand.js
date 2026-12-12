@@ -32,11 +32,13 @@ function cageThemeBrand(root, theme, catalog = []) {
   const scene = catalog.find(item => item.id === theme.preset && item.face);
   if (scene) {
     const [x, y, width] = scene.face;
-    const banner = [Math.min(1090, x + width / 2 - 290), Math.max(0, y + width / 2 - 226), 580];
-    scenes.set(scene.id, [scene.id, scene.id.slice(6) + "-v" + (scene.revision || 2), banner, scene.face]);
+    const banner = scene.layered ? [0, -40, 1086] : [Math.min(1090, x + width / 2 - 290), Math.max(0, y + width / 2 - 226), 580];
+    const image = scene.id.slice(6) + (scene.layered ? "-figure-v2" : "-v" + (scene.revision || 2));
+    scenes.set(scene.id, [scene.id, image, banner, scene.face]);
   }
   const [mark, source, banner, face] = scenes.get(theme.preset) || [];
-  root.toggleAttribute("data-cage-art-style", !!scene);
+  root.toggleAttribute("data-cage-art-style", !!scene && !scene.layered);
+  root.toggleAttribute("data-cage-layered", !!source?.includes("-figure-"));
   const href = mark ? "/cage-lan/" + mark + ".svg" : "/cage.png";
   root.toggleAttribute("data-cage-default-font", !!mark && !theme.fonts?.ui);
   if (mark) root.style.setProperty("--cage-emblem", 'url("' + href + '")');

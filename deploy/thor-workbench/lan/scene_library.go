@@ -17,6 +17,7 @@ var sceneImages embed.FS
 // The extra scenes share a palette recipe. Expand it once at startup instead
 // of keeping a separate copy of the theme tokens, CSS and icons for each one.
 type sceneSpec struct {
+	Layered     bool   `json:"layered,omitempty"`
 	Revision    int    `json:"revision,omitempty"`
 	ID          string `json:"id"`
 	Name        string `json:"name"`
@@ -34,6 +35,9 @@ type sceneSpec struct {
 type rgb [3]int
 
 func (s sceneSpec) artwork() string {
+	if s.Layered {
+		return s.ID + "-room-v2.webp"
+	}
 	version := s.Revision
 	if version == 0 {
 		version = 2
@@ -113,9 +117,13 @@ func init() {
 .scene-sheet [data-scene="%[1]s"],:root[data-cage-preset="%[1]s"] {
   --cage-highlight:%[2]s; --cage-gold:%[3]s; --cage-base:%[4]s;
   --herdr-art:url("/cage-lan/%[8]s"); --herdr-wash:%[5]d %[6]d %[7]d;
-  --scene-position:right 22%%;
-}
 `, s.ID, s.Accent, s.Gold, s.Base, c[0], c[1], c[2], s.artwork())
+		if s.Layered {
+			fmt.Fprintf(&css, "  --herdr-figure:url(\"/cage-lan/%s-figure-v2.webp\");\n", s.ID)
+		} else {
+			css.WriteString("  --scene-position:right 22%;\n")
+		}
+		css.WriteString("}\n")
 		icon, err := workbenchIcons.ReadFile(s.Mark + ".svg")
 		if err != nil {
 			panic(err)

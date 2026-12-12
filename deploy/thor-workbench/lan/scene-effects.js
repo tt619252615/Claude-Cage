@@ -2,9 +2,9 @@
 function cageWeather(id) {
   const name = id.slice(6);
   if (/^(rain|window|gpt-dew|claude-coffee|deepseek-(rain|storm)|qwen-bamboo)/.test(name)) return "rain";
-  if (/(snow|ice|slope|skate|gpt-ink)$/.test(name)) return "snow";
+  if (/(snow|snowhare|ice|slope|skate|gpt-ink)$/.test(name)) return "snow";
   if (/^deepseek-(jelly|reef|coral|otter|lotus|sand|cave|night)$|^deepseek$/.test(name)) return "bubbles";
-  if (/(maple|blossom|rose|autumn|lavender|chess|ginkgo|bell|tea|breeze|peony|garden|fern|kite|osmanthus)$/.test(name)) return "petals";
+  if (/(orchid|maple|blossom|rose|autumn|lavender|chess|ginkgo|bell|tea|breeze|peony|garden|fern|kite|osmanthus)$/.test(name)) return "petals";
   if (/^(gemini|grok|night|aria|claude-astral)/.test(name)) return "stars";
   return "glow";
 }

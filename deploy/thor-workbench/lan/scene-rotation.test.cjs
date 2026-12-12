@@ -32,14 +32,16 @@ function setup() {
 }
 
 test("rotation stays in the requested character and exhausts each pool without repeats", () => {
-  for (const scope of ["role", "all"]) {
-    const session = setup().mount();
+  for (const [scope, start, size] of [["role", "herdr-gpt", 20], ["role", "herdr-orchid", 24], ["all", "herdr-gpt", 124]]) {
+    const session = setup().mount("a", start);
     session.configure({ ...options, scope });
     const seen = new Set([session.current]);
-    const size = scope === "role" ? 20 : 120;
     for (let i = 1; i < size; i++) {
       session.advance(300000);
-      if (scope === "role") assert.match(session.current, /^herdr-gpt/);
+      if (scope === "role") {
+        const character = id => scenes.find(scene => scene.id === id).companion;
+        assert.equal(character(session.current), character(start));
+      }
       assert.ok(!seen.has(session.current));
       seen.add(session.current);
     }

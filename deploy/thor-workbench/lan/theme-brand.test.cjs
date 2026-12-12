@@ -27,6 +27,7 @@ test("each illustrated preset binds its own portrait, palette and local icon", (
   for (const { id } of presets) {
     apply(root, { preset: id, fonts: { ui: "" } });
     assert.equal(root["data-cage-default-font"], true);
+    assert.equal(root["data-cage-layered"], ["herdr-window", "herdr-night"].includes(id));
     assert.equal(icon.type, "image/svg+xml");
     assert.equal(root.style["--cage-emblem"], 'url("' + icon.href + '")');
     assert.ok(fs.existsSync(__dirname + "/" + icon.href.split("/").pop()));
@@ -97,7 +98,7 @@ test("portraits follow display density and discard late results after a theme sw
 
 const library = require("./scene-library.json");
 
-test("every character has 20 distinct scenes and a choice of art styles", () => {
+test("every character has at least 20 distinct scenes and a choice of art styles", () => {
   const groups = new Map();
   for (const scene of [...presets, ...library]) {
     const key = scene.companion || "Claude";
@@ -107,27 +108,28 @@ test("every character has 20 distinct scenes and a choice of art styles", () => 
   }
   assert.deepEqual([...groups.keys()], ["Claude", "GPT", "Grok", "Gemini", "DeepSeek", "千问"]);
   for (const [name, list] of groups) {
-    assert.equal(new Set(list.map(s => s.id)).size, 20, name);
+    assert.equal(new Set(list.map(s => s.id)).size, name === "Claude" ? 24 : 20, name);
     assert.ok(new Set(list.map(s => s.artStyle)).size >= 8, name);
     assert.ok(new Set(list.map(s => s.tone)).size >= 6, name);
   }
 });
 
 test("new portrait and icon bindings resolve the selected scene", () => {
-  for (const { id, face, revision = 2 } of library) {
+  for (const { id, face, layered, revision = 2 } of library) {
     const icon = {
       getAttribute(key) { return this[key]; },
       setAttribute(key, value) { this[key] = value; },
     };
     const root = {
       style: { setProperty() {} },
-      toggleAttribute() {},
+      toggleAttribute(name, enabled) { this[name] = enabled; },
       querySelector() { return icon; },
     };
     apply(root, { preset: id }, library);
     assert.equal(icon.href, "/cage-lan/" + id + ".svg");
-    assert.equal("herdr-" + root.cagePortrait.source, id + "-v" + revision);
+    assert.equal(root["data-cage-layered"], !!layered);
+    assert.equal("herdr-" + root.cagePortrait.source, id + (layered ? "-figure-v2" : "-v" + revision));
     const [x,y,w] = face;
-    assert.ok(x>=0 && y>=0 && x+w<=1672 && y+w<=941, id);
+    assert.ok(x>=0 && y>=0 && x+w <= (layered ? 1086 : 1672) && y+w <= (layered ? 1448 : 941), id);
   }
 });

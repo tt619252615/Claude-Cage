@@ -158,7 +158,7 @@ function CageSceneGallery() {
           type: "button", key: item.id, className: "scene-choice", "data-scene": item.id,
           "aria-pressed": preview.id === item.id, "aria-current": active === item ? "true" : undefined,
           onClick: () => select(item.id),
-        }, item.artStyle ? h("img", { className: "scene-art", loading: "lazy", alt: "",
+        }, item.artStyle && !item.layered ? h("img", { className: "scene-art", loading: "lazy", alt: "",
           src: "/cage-lan/thumb-" + item.id + "-v" + (item.revision || 2) + ".webp" }) : h("span", { className: "scene-art" }),
           h("span", { className: "scene-label" },
           character ? item.name.slice(character.length).trim() : item.name),

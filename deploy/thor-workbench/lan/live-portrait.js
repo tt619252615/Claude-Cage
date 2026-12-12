@@ -1,5 +1,5 @@
 // Anchors use the 1086 x 1448 transparent figure, not viewport coordinates.
-// Keep each iris behind the painted lash line. The poses look in opposite directions.
+// Keep each iris behind the painted lash line.
 const cagePortraitPoses = {
   "herdr-window": {
     eyeY: 318, tilt: -.32, lidTop: 180,
@@ -15,6 +15,38 @@ const cagePortraitPoses = {
       ["M523 349 Q541 316 597 305 Q593 330 561 337 L529 350Z", 561, 320, 23],
     ],
   },
+  "herdr-orchid": {
+    eyeY: 352, tilt: -.41,
+    eyes: [
+      ["M396 390 Q422 367 450 377 L458 385 Q417 413 396 390Z", 435, 382, 21],
+      ["M525 348 Q549 306 600 305 Q599 326 574 334 L531 350Z", 567, 321, 22],
+    ],
+    lids: [[421, 386, -.24, "#f4b59a"], [567, 322, -.46, "#ffc2a8"]],
+  },
+  "herdr-zeppelin": {
+    eyeY: 301, tilt: -.25,
+    eyes: [
+      ["M434 330 Q457 305 492 318 L502 325 Q447 350 434 330Z", 474, 323, 20],
+      ["M578 303 Q601 268 653 279 Q647 296 627 297 L579 305Z", 614, 288, 20],
+    ],
+    lids: [[460, 323, -.16, "#f8b79f"], [625, 285, -.26, "#fbb699"]],
+  },
+  "herdr-nocturne": {
+    eyeY: 332, tilt: -.10,
+    eyes: [
+      ["M436 345 Q474 326 512 348 Q477 357 457 358 Q443 357 436 345Z", 475, 342, 21],
+      ["M586 339 Q610 310 660 320 Q652 342 620 340 L588 341Z", 621, 326, 20],
+    ],
+    lids: [[464, 343, .05, "#f2b293"], [628, 326, -.15, "#efab94"]],
+  },
+  "herdr-snowhare": {
+    eyeY: 332, tilt: -.28,
+    eyes: [
+      ["M404 367 Q428 330 478 354 L422 374 Q409 373 404 367Z", 442, 354, 22],
+      ["M556 329 Q574 286 630 300 Q625 318 592 322 L559 329Z", 592, 311, 22],
+    ],
+    lids: [[433, 354, -.24, "#f8b7a1"], [598, 308, -.29, "#ffbba3"]],
+  },
 };
 
 function cageGaze(pose, dx, dy, full) {
@@ -29,13 +61,48 @@ function cageGaze(pose, dx, dy, full) {
   };
 }
 
-function cagePaintEyes(canvas, pose) {
+// Limit both canvases to the eye region of the source illustration.
+function cageEyeLayer(head, name) {
+  const canvas = document.createElement("canvas");
+  canvas.className = name;
+  canvas.width = 740;
+  canvas.height = 480;
+  head.append(canvas);
   const ctx = canvas.getContext("2d");
+  ctx?.setTransform(2, 0, 0, 2, -680, -400);
+  return ctx;
+}
+
+// Draw closed lashes once. Each lid follows its own angle and skin tone.
+function cagePaintLids(head, lids) {
+  const ctx = cageEyeLayer(head, "portrait-lids");
+  if (!ctx) return;
+  lids.forEach(([x, y, angle, skin], i) => {
+    ctx.save();
+    ctx.translate(x, y);
+    ctx.rotate(angle);
+    ctx.scale(i ? -1 : 1, .58);
+    const tint = ctx.createRadialGradient(0, 0, 30, 0, 0, 64);
+    tint.addColorStop(0, skin);
+    tint.addColorStop(.52, skin);
+    tint.addColorStop(1, skin + "00");
+    ctx.fillStyle = tint;
+    ctx.fillRect(-64, -64, 128, 128);
+    ctx.scale(1, 1 / .58);
+    ctx.fillStyle = "#ae51393d";
+    ctx.fill(new Path2D("M-45 -5 Q-10 -17 31 -6 Q-10 -14 -45 -5 M-50 0 Q-8 34 41 6 Q-10 17 -50 0"));
+    ctx.fillStyle = "#411b19";
+    ctx.fill(new Path2D("M-51 0 Q-17 17 41 6 Q-14 27 -51 0Z M-36 6 Q-41 8 -49 6 Q-40 11 -27 10Z M-27 9 Q-32 12 -38 12 Q-31 14 -20 12Z"));
+    ctx.restore();
+  });
+}
+
+function cagePaintEyes(head, pose) {
+  const ctx = cageEyeLayer(head, "portrait-eyes");
   if (!ctx) return;
   const eyes = pose.eyes.map(([outline, ...rest]) => [new Path2D(outline), ...rest]);
-  ctx.setTransform(2, 0, 0, 2, -760, -500);
   return (x, y) => {
-    ctx.clearRect(380, 250, 240, 160);
+    ctx.clearRect(340, 200, 370, 240);
     for (const [cutout, cx, cy, radius] of eyes) {
       ctx.save();
       ctx.clip(cutout);
@@ -95,16 +162,18 @@ function cageLivePortrait(host, id, intensity) {
   layer(head, "portrait-lock");
   layer(head, "portrait-lock portrait-lock-far");
   layer(head, "portrait-face");
-  const eyes = document.createElement("canvas");
-  eyes.width = 480;
-  eyes.height = 320;
-  head.append(eyes);
-  const paint = cagePaintEyes(eyes, pose);
+  const paint = cagePaintEyes(head, pose);
   if (!paint) return;
-  const lids = layer(head, "portrait-lids");
-  lids.style.top = pose.lidTop / 1448 * 100 + "%";
-  const blinkFrame = new Image();
-  blinkFrame.src = "/cage-lan/" + id + "-lids-v2.webp";
+  let blinkFrame;
+  if (pose.lids) {
+    cagePaintLids(head, pose.lids);
+  } else {
+    const lids = layer(head, "portrait-lids");
+    lids.style.top = pose.lidTop / 1448 * 100 + "%";
+    blinkFrame = new Image();
+    blinkFrame.src = "/cage-lan/" + id + "-lids-v2.webp";
+  }
+  const eyeX = (pose.eyes[0][1] + pose.eyes[1][1]) / (2 * 1086);
 
   let visible = false, quiet = false, running = false;
   let blinkTimer, resumeTimer, returnTimer, frame;
@@ -112,7 +181,7 @@ function cageLivePortrait(host, id, intensity) {
   function blink() {
     if (!running) return;
     clearTimeout(blinkTimer);
-    if (blinkFrame.naturalWidth) stage.toggleAttribute("data-blink", true);
+    if (!blinkFrame || blinkFrame.naturalWidth) stage.toggleAttribute("data-blink", true);
     blinkTimer = setTimeout(() => {
       stage.removeAttribute("data-blink");
       blinkTimer = setTimeout(blink, 4100 + Math.random() * 5200);
@@ -142,7 +211,7 @@ function cageLivePortrait(host, id, intensity) {
     if (!running || event.buttons || event.pointerType === "touch") return;
     const box = stage.getBoundingClientRect();
     if (!box.width) return;
-    const dx = (event.clientX - box.left) / box.width - .46;
+    const dx = (event.clientX - box.left) / box.width - eyeX;
     const dy = (event.clientY - box.top) / box.height - pose.eyeY / 1448;
     if (Math.hypot(dx, dy) > 1.25) return relax();
     const target = cageGaze(pose, dx, dy, full);

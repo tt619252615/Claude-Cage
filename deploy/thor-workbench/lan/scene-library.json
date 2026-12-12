@@ -1,4 +1,8 @@
 [
+  {"id": "herdr-orchid", "name": "花房晨露", "description": "清晨的阳光穿过玻璃花房, 她捧起刚扎好的铃兰.", "layered": true, "artStyle": "精绘", "tone": "green", "mark": "butterfly", "face": [237,46,548], "accent": "#c7e898", "gold": "#ffdfa1", "base": "#1c3026"},
+  {"id": "herdr-zeppelin", "name": "云海航线", "description": "飞艇掠过金色云海, 她展开航图, 指尖停在下一站.", "layered": true, "artStyle": "精绘", "tone": "sky", "mark": "sail", "face": [260,36,536], "accent": "#89d5ff", "gold": "#ffd18c", "base": "#142b42"},
+  {"id": "herdr-nocturne", "name": "烛影琴房", "description": "最后一个和弦渐渐散去, 她接过一枝深红的玫瑰.", "layered": true, "artStyle": "精绘", "tone": "wine", "mark": "note", "face": [255,56,568], "accent": "#ffaca6", "gold": "#ffcc82", "base": "#331b26"},
+  {"id": "herdr-snowhare", "name": "雪夜来客", "description": "极光映亮雪村, 小白兔在她怀里打了个盹.", "layered": true, "artStyle": "精绘", "tone": "indigo", "mark": "rabbit", "face": [239,33,554], "accent": "#97e9e8", "gold": "#ffe3b7", "base": "#17243e"},
   {"id": "herdr-gpt-dew", "name": "GPT 雨巷花店", "companion": "GPT", "description": "花店清晨刚开门, 她捧起一束沾着雨水的白玫瑰.", "artStyle": "精绘", "tone": "green", "mark": "window", "face": [1118,24,369], "accent": "#90d6b1", "gold": "#f9dd8b", "base": "#193023"},
   {"id": "herdr-grok-dusk", "name": "Grok 落日公路", "companion": "Grok", "description": "她倚着黑色复古跑车, 夕阳染红沙漠公路和远处的峡谷.", "artStyle": "套色海报", "tone": "rust", "mark": "beacon", "face": [1202,47,389], "accent": "#ff8a65", "gold": "#92ebdf", "base": "#401d19"},
   {"id": "herdr-gemini-luna", "name": "Gemini 弯月秋千", "companion": "Gemini", "description": "她坐在金色弯月秋千上, 双手握着星链, 银紫色云海在脚下流淌.", "artStyle": "剪纸", "tone": "lavender", "mark": "moon", "face": [1185,24,342], "accent": "#c4adfb", "gold": "#ffc5e6", "base": "#35264b"},

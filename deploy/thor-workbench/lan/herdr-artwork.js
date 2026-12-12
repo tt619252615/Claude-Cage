@@ -45,7 +45,7 @@ function cageHerdrArtwork(host, socket) {
       if (air) host.prepend(air);
     }
     const active = host.hasAttribute("data-cage-herdr") &&
-      ["herdr-rain", "herdr-window", "herdr-night"].includes(preset) ? preset : "";
+      (preset === "herdr-rain" || root.hasAttribute("data-cage-layered")) ? preset : "";
     if (active === mode && level === root.dataset.sceneMotion) return;
     level = root.dataset.sceneMotion;
     if (active !== mode) {
