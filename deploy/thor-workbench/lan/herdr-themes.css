@@ -762,7 +762,7 @@
   }
 }
 
-/* Use the terminal illustration as the workbench landing scene. */
+/* Keep Cage's absolute inset on .welcome so the art fills the workspace even when animated. */
 :root[data-cage-preset^="herdr-"] .workbench-main .welcome {
   background: linear-gradient(90deg, var(--cage-chrome), rgb(var(--herdr-wash) / .93) 32%,
     rgb(var(--herdr-wash) / .6) 51%, rgb(var(--herdr-wash) / .12) 85%),
@@ -1202,7 +1202,6 @@
   53% { transform: rotate(calc(var(--angle) + var(--swing))); }
 }
 :root[data-cage-preset^="herdr-"] .workbench-main .welcome[data-live-portrait] {
-  position: relative;
   --herdr-figure-width: min(45%, 62vh);
   --herdr-figure-right: 3%;
   background-image: linear-gradient(90deg, var(--cage-chrome), rgb(var(--herdr-wash) / .6) 52%, transparent 85%),
@@ -1232,7 +1231,6 @@
   max-width: var(--herdr-rain-width, none);
 }
 .welcome:has(> .expression-frame) {
-  position: relative;
   --herdr-glaze: linear-gradient(90deg, var(--cage-chrome), rgb(var(--herdr-wash) / .93) 32%,
     rgb(var(--herdr-wash) / .6) 51%, rgb(var(--herdr-wash) / .12) 85%);
   .welcome-content { position: relative; }
