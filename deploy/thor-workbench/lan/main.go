@@ -34,6 +34,8 @@ const terminalPastePath = "/cage-lan/terminal-paste.js"
 const webTranslationPath = "/cage-lan/translate"
 const webTranslationScriptPath = "/cage-lan/translation-panel.js"
 const webTranslationStylePath = "/cage-lan/translation-panel.css"
+const swallowPath = "/cage-lan/paper-swallow.svg"
+const starlightPath = "/cage-lan/starlight.svg"
 const herdrStylePath = "/cage-lan/herdr-themes.css"
 
 //go:embed terminal-paste.js
@@ -44,6 +46,12 @@ var translationPanelJS []byte
 
 //go:embed translation-panel.css
 var translationPanelCSS []byte
+
+//go:embed starlight.svg
+var starlight []byte
+
+//go:embed paper-swallow.svg
+var paperSwallow []byte
 
 //go:embed herdr-themes.css
 var herdrThemeCSS []byte
@@ -234,6 +242,10 @@ func lanHandler(c config, allowed []netip.Prefix, backend *url.URL, translator h
 			asset, contentType = translationPanelJS, "text/javascript; charset=utf-8"
 		case webTranslationStylePath:
 			asset, contentType = translationPanelCSS, "text/css; charset=utf-8"
+		case starlightPath:
+			asset, contentType = starlight, "image/svg+xml"
+		case swallowPath:
+			asset, contentType = paperSwallow, "image/svg+xml"
 		case herdrStylePath:
 			asset, contentType = herdrThemeCSS, "text/css; charset=utf-8"
 		case "/cage-lan/claude.svg", "/cage-lan/codex.svg":
@@ -284,6 +296,7 @@ func injectTerminalPaste(r *http.Response) error {
 	// Load before Cage's module so the capture handler runs before xterm's keys.
 	script := `<script src="` + terminalPastePath + `"></script><script src="` + webTranslationScriptPath + `"></script><link rel="stylesheet" href="` + webTranslationStylePath + `">`
 	html := strings.Replace(string(body), "<head>", "<head>"+script+`<link rel="stylesheet" href="`+herdrStylePath+`">`, 1)
+	html = strings.Replace(html, `type="image/png" href="/cage.png"`, `type="image/svg+xml" href="`+swallowPath+`"`, 1)
 	r.Body = io.NopCloser(strings.NewReader(html))
 	r.ContentLength = int64(len(html))
 	r.Header.Set("Content-Length", fmt.Sprint(len(html)))

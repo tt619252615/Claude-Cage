@@ -224,7 +224,7 @@ func TestInvalidLANConfiguration(t *testing.T) {
 }
 
 func TestWorkbenchPasteScript(t *testing.T) {
-	const html = `<html><head><script type="module" src="/assets/main.js"></script></head><body></body></html>`
+	const html = `<html><head><link rel="icon" type="image/png" href="/cage.png"><script type="module" src="/assets/main.js"></script></head><body></body></html>`
 	h := testHandler(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/" && r.Header.Get("Accept-Encoding") != "identity" {
 			t.Error("HTML request must not negotiate compressed content")
@@ -234,7 +234,7 @@ func TestWorkbenchPasteScript(t *testing.T) {
 		w.Header().Set("Content-Security-Policy", "script-src 'self'; object-src 'none'")
 		w.Write([]byte(html))
 	}))
-	for _, p := range []string{"/", "/api/example", terminalPastePath} {
+	for _, p := range []string{"/", "/api/example", terminalPastePath, swallowPath, starlightPath} {
 		r := httptest.NewRequest("GET", "https://"+testConfig.Listen+p, nil)
 		r.RemoteAddr = "192.168.51.3:50000"
 		w := httptest.NewRecorder()
@@ -245,6 +245,9 @@ func TestWorkbenchPasteScript(t *testing.T) {
 		body := w.Body.String()
 		switch p {
 		case "/":
+			if !strings.Contains(body, `type="image/svg+xml" href="`+swallowPath+`"`) {
+				t.Error("missing paper swallow favicon")
+			}
 			if !strings.Contains(body, terminalPastePath) || strings.Index(body, terminalPastePath) > strings.Index(body, "type=\"module\"") {
 				t.Error("paste handler was not loaded before Cage modules")
 			}
@@ -257,6 +260,14 @@ func TestWorkbenchPasteScript(t *testing.T) {
 		case "/api/example":
 			if body != html {
 				t.Error("API response was modified")
+			}
+		case swallowPath, starlightPath:
+			want := paperSwallow
+			if p == starlightPath {
+				want = starlight
+			}
+			if body != string(want) || w.Header().Get("Content-Type") != "image/svg+xml" {
+				t.Error("wrong workbench mark")
 			}
 		case terminalPastePath:
 			if body != string(terminalPasteJS) || !strings.HasPrefix(w.Header().Get("Content-Type"), "text/javascript") {

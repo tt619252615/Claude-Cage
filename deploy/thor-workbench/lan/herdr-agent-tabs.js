@@ -6,10 +6,55 @@ function cageHerdrAgentTabs(terminal, host, socket, view) {
   let frame;
   let layer;
   let tabRow;
+  let rail;
   let tabs = new Map();
   let pending = null;
 
+  // Only the leading "spaces" pane belongs to Herdr. A program on the right
+  // can emit the same ANSI colors, so stop at the verified border of each row.
+  function markRailRow(row) {
+    const y = rail.index.get(row);
+    if (y === undefined || row === tabRow) return;
+    const active = terminal.buffer.active;
+    if (active.getLine(active.viewportY + y)?.getCell(rail.column)?.getChars() !== "│") return;
+    for (const span of row.children) {
+      if (span.style.color !== "rgb(30, 30, 46)") continue;
+      if (/^─*│$/.test(span.textContent)) span.setAttribute("data-herdr-divider", "");
+      break;
+    }
+  }
+
+  // xterm also replaces cells on blur without emitting a terminal render event.
+  const railChanges = new MutationObserver(records => {
+    if (!rail || !view.active) return;
+    for (const record of records) markRailRow(record.target);
+  });
+
+  function clearRail() {
+    if (!rail) return;
+    railChanges.disconnect();
+    rail.rows.removeAttribute("data-herdr-rail");
+    rail.rows.style.removeProperty("--herdr-rail-width");
+    for (const span of rail.rows.querySelectorAll("[data-herdr-divider]")) span.removeAttribute("data-herdr-divider");
+    rail = undefined;
+  }
+
+  function syncRail(rows, column) {
+    if (rail?.rows === rows && rail.column === column && rail.cols === terminal.cols && rail.height === rows.children.length) return;
+    clearRail();
+    rail = { rows, column, cols: terminal.cols, height: rows.children.length, index: new WeakMap() };
+    rows.setAttribute("data-herdr-rail", "");
+    rows.style.setProperty("--herdr-rail-width", (column + 0.5) * 100 / terminal.cols + "%");
+    for (let y = 0; y < rows.children.length; y++) {
+      const row = rows.children[y];
+      rail.index.set(row, y);
+      markRailRow(row);
+      railChanges.observe(row, { childList: true });
+    }
+  }
+
   function clear() {
+    clearRail();
     layer?.remove();
     layer = undefined;
     tabs.clear();
@@ -83,6 +128,10 @@ function cageHerdrAgentTabs(terminal, host, socket, view) {
       tabRow?.setAttribute("data-cage-herdr-tab-row", "");
     }
     if (tabRow) tabRow.style.setProperty("--herdr-tab-start", Math.max(0, firstTab[0] - 1) * 100 / terminal.cols + "%");
+    const heading = tabRow && active.getLine(active.viewportY + firstTab[1])?.translateToString(false, 0, firstTab[0]);
+    const border = heading?.match(/^ +spaces +│/);
+    if (border) syncRail(tabRow.parentNode, border[0].length - 1);
+    else clearRail();
     for (const [key, tile] of tabs) {
       if (visible.has(key)) continue;
       tile.remove();

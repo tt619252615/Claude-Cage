@@ -1,0 +1,21 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 272 112" fill="none">
+  <defs>
+    <path id="star" d="M0-6 1-1 6 0 1 1 0 6-1 1-6 0-1-1Z" fill="#ffdfa3"/>
+  </defs>
+  <g stroke="#f2b980" stroke-width=".65">
+    <circle cx="184" cy="67" r="62" opacity=".46"/>
+    <circle cx="184" cy="67" r="58" opacity=".3" stroke-dasharray="1 4"/>
+    <path opacity=".42" d="M-6 95C92 107 154 55 257-10M-8 81C78 104 228 62 286 27"/>
+    <path opacity=".68" d="M17 73h49l4 2 4-2h26"/>
+    <path d="m70 70 3 3-3 3-3-3Z" fill="#ecbb8e"/>
+  </g>
+  <use href="#star" transform="translate(123 56)"/>
+  <use href="#star" transform="translate(110 19) scale(.7)"/>
+  <use href="#star" transform="translate(19 92) scale(.5)"/>
+  <use href="#star" transform="translate(229 65) scale(.8)"/>
+  <g fill="#ffe0a8">
+    <circle cx="57" cy="16" r="1.2"/><circle cx="87" cy="82" r="1"/>
+    <circle cx="101" cy="12" r=".8"/><circle cx="252" cy="68" r="1.2"/>
+    <circle cx="12" cy="30" r=".85"/><circle cx="132" cy="30" r="1.6"/>
+  </g>
+</svg>
