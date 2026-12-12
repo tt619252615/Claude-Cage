@@ -43,7 +43,8 @@ function CageSceneGallery() {
   if (!active) return null;
   const companions = !!preview.companion;
   const invite = options?.motion === "off" ? "静态预览" :
-    cagePortraitPoses[preview.id] ? "分层动态 / 移动鼠标" : preview.artStyle || "轻触插画";
+    cagePortraitPoses[preview.id] ? "分层动态 / 移动鼠标" :
+    cageExpressions[preview.id] ? "眨眼互动 / 轻触插画" : preview.artStyle || "轻触插画";
   const characters = [...new Set(scenes.map(item => item.companion).filter(Boolean))];
   const choices = scenes.filter(item => character ? item.companion === character : !!item.companion === companions);
   const unchanged = preview.id === active.id;

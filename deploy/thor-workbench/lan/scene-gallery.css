@@ -23,7 +23,7 @@
 .cage-gallery::backdrop { background: #060914a1; backdrop-filter: blur(5px); }
 .scene-sheet {
   --herdr-figure: none;
-  --scene-position: right center;
+  --scene-y: 50%;
   background: linear-gradient(160deg, var(--cage-current), transparent 36%);
   display: flex; flex-direction: column; max-height: max(92dvh - 2px, 490px);
   padding: 0 22px;
@@ -41,7 +41,7 @@
   .scene-art {
     display: block;
     background: var(--herdr-figure) right 8% top / auto 128% no-repeat,
-      var(--herdr-art) var(--scene-position) / cover no-repeat var(--cage-base);
+      var(--herdr-art) right var(--scene-y) / cover no-repeat var(--cage-base);
   }
   .scene-hero {
     display: flex; position: relative; overflow: hidden; isolation: isolate;
@@ -368,4 +368,18 @@
     .scene-caption { position: relative; }
     @media (max-width: 540px) { .live-portrait { right: 0; } }
   }
+}
+
+.scene-hero .expression-frame {
+  --scene-y: 15%;
+  --herdr-glaze: linear-gradient(90deg, var(--cage-base) 22%, transparent 73%);
+  background: var(--cage-base);
+  .expression-scene { width: max(80%, 470px, 177.6833cqh); }
+}
+.scene-hero:is([data-scene=herdr-rain], [data-scene=herdr-rain-original]) .expression-scene {
+  --scene-y: 50%; width: max(100%, 177.6833cqh);
+  right: 50%; translate: 50% -50%;
+}
+@media (max-width: 690px) {
+  .scene-hero .expression-frame .expression-scene { width: max(100%, 177.6833cqh); }
 }

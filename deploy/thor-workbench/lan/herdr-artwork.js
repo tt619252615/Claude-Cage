@@ -14,6 +14,7 @@ function cageHerdrArtwork(host, socket) {
       host.toggleAttribute("data-herdr-large", w * d > 3344 || h * d > 1882);
       const limit = w * d > 4416 || h * d > 2485;
       host.style.setProperty("--herdr-rain-size", limit ? (4416 / d) + "px auto" : "cover");
+      host.style.setProperty("--herdr-rain-width", (4416 / d) + "px");
       return;
     }
     const figure = Math.floor(Math.min(w * (w < 760 ? .56 : .39), h * .93 * .75, 1086 / d) * d) / d;
@@ -42,17 +43,20 @@ function cageHerdrArtwork(host, socket) {
     if (typeof cageAtmosphere === "function" && host.hasAttribute("data-cage-herdr") &&
         !document.hidden && !reduced.matches && root.dataset.reducedMotion !== "true") {
       air = cageAtmosphere(preset, root.dataset.sceneMotion);
-      if (air) host.prepend(air);
+      if (air) {
+        const picture = host.querySelector(":scope > .expression-frame");
+        if (picture) picture.after(air);
+        else host.prepend(air);
+      }
     }
-    const active = host.hasAttribute("data-cage-herdr") &&
-      (preset === "herdr-rain" || root.hasAttribute("data-cage-layered")) ? preset : "";
+    const active = host.hasAttribute("data-cage-herdr") ? preset : "";
     if (active === mode && level === root.dataset.sceneMotion) return;
     level = root.dataset.sceneMotion;
     if (active !== mode) {
       mode = active;
       sizes.disconnect();
       host.removeAttribute("data-herdr-large");
-      if (mode) {
+      if (mode === "herdr-rain" || root.hasAttribute("data-cage-layered")) {
         sizes.observe(host);
         size();
       }

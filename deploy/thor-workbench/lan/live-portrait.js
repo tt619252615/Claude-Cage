@@ -138,12 +138,11 @@ function cagePaintEyes(head, pose) {
 
 function cageLivePortrait(host, id, intensity) {
   const pose = cagePortraitPoses[id];
-  if (!pose || intensity === "off") return;
-  const full = intensity === "full";
-  const root = document.documentElement;
-  const reduced = matchMedia("(prefers-reduced-motion: reduce)");
-  const events = new AbortController();
-  const { signal } = events;
+  if (intensity === "off") return;
+  if (!pose) {
+    if (cageExpressions[id]) return cageSceneExpression(host, id, intensity);
+    return;
+  }
   function layer(parent, name) {
     const node = document.createElement("span");
     node.className = name;
@@ -175,6 +174,19 @@ function cageLivePortrait(host, id, intensity) {
   }
   const eyeX = (pose.eyes[0][1] + pose.eyes[1][1]) / (2 * 1086);
 
+  return cageTrackPortrait(host, clip, stage, intensity, {
+    eyeX, eyeY: pose.eyeY / 1448, tilt: pose.tilt, paint, neck, blinkFrame, reach: 1,
+  });
+}
+
+// Both styles share pointer tracking, blink timing and pause/dispose behavior.
+function cageTrackPortrait(host, clip, stage, intensity, pose) {
+  const full = intensity === "full";
+  const root = document.documentElement;
+  const reduced = matchMedia("(prefers-reduced-motion: reduce)");
+  const events = new AbortController();
+  const { signal } = events;
+  const { eyeX, eyeY, reach, paint, neck, blinkFrame } = pose;
   let visible = false, quiet = false, running = false;
   let blinkTimer, resumeTimer, returnTimer, frame;
   let targetX = 0, targetY = 0, gazeX = 0, gazeY = 0;
@@ -200,7 +212,7 @@ function cageLivePortrait(host, id, intensity) {
   function look(x, y) {
     targetX = x;
     targetY = y;
-    neck.style.transform = "rotate(" + (x * 1.05 + y * .48) + "deg)";
+    if (neck) neck.style.transform = "rotate(" + (x * 1.05 + y * .48) + "deg)";
     if (!frame) frame = requestAnimationFrame(follow);
   }
   function relax() {
@@ -211,8 +223,8 @@ function cageLivePortrait(host, id, intensity) {
     if (!running || event.buttons || event.pointerType === "touch") return;
     const box = stage.getBoundingClientRect();
     if (!box.width) return;
-    const dx = (event.clientX - box.left) / box.width - eyeX;
-    const dy = (event.clientY - box.top) / box.height - pose.eyeY / 1448;
+    const dx = ((event.clientX - box.left) / box.width - eyeX) / reach;
+    const dy = ((event.clientY - box.top) / box.height - eyeY) / reach;
     if (Math.hypot(dx, dy) > 1.25) return relax();
     const target = cageGaze(pose, dx, dy, full);
     look(target.x, target.y);
@@ -252,15 +264,19 @@ function cageLivePortrait(host, id, intensity) {
   host.addEventListener("pointerleave", relax, { signal, passive: true });
   host.addEventListener("cage-portrait-greet", blink, { signal });
   stage.toggleAttribute("data-paused", true);
-  // Wait until the figure is decoded before hiding the static fallback.
-  const figure = new Image();
-  figure.onload = () => {
-    if (signal.aborted) return;
-    host.prepend(clip);
-    host.toggleAttribute("data-live-portrait", true);
+  if (neck) {
+    // Wait until the figure is decoded before hiding the static fallback.
+    const figure = new Image();
+    figure.onload = () => {
+      if (signal.aborted) return;
+      host.prepend(clip);
+      host.toggleAttribute("data-live-portrait", true);
+      observer.observe(stage);
+    };
+    figure.src = "/cage-lan/" + stage.dataset.pose + "-figure-v2.webp";
+  } else {
     observer.observe(stage);
-  };
-  figure.src = "/cage-lan/" + id + "-figure-v2.webp";
+  }
   return {
     pause,
     dispose() {
@@ -270,7 +286,7 @@ function cageLivePortrait(host, id, intensity) {
       observer.disconnect();
       motion.disconnect();
       clip.remove();
-      host.removeAttribute("data-live-portrait");
+      if (neck) host.removeAttribute("data-live-portrait");
     },
   };
 }

@@ -3,17 +3,34 @@ const fs = require("node:fs");
 const test = require("node:test");
 const vm = require("node:vm");
 
-const source = fs.readFileSync(__dirname + "/live-portrait.js", "utf8");
+const source = ["scene-expressions.js", "live-portrait.js"]
+  .map(file => fs.readFileSync(__dirname + "/" + file, "utf8")).join("\n");
 const context = {};
-vm.runInNewContext(source + "\nthis.poses = cagePortraitPoses", context);
+vm.runInNewContext(source + "\nthis.poses = cagePortraitPoses; this.expressions = cageExpressions", context);
 
-test("only the six layered scenes create a portrait and off stays static", () => {
+test("every illustration has exactly one motion style and off stays static", () => {
   const catalog = [...require("./herdr-presets.json"), ...require("./scene-library.json")];
   const live = catalog.filter(item => context.poses[item.id]);
   assert.deepEqual(live.map(item => item.id), ["herdr-window", "herdr-night", "herdr-orchid", "herdr-zeppelin", "herdr-nocturne", "herdr-snowhare"]);
   for (const { id } of catalog) {
     assert.equal(context.cageLivePortrait(null, id, "off"), undefined);
-    if (!context.poses[id]) assert.equal(context.cageLivePortrait(null, id, "soft"), undefined);
+    assert.notEqual(!!context.poses[id], !!context.expressions[id], id);
+  }
+  assert.equal(Object.keys(context.expressions).length, 118);
+  assert.equal(context.cageLivePortrait(null, "codex", "soft"), undefined);
+});
+
+test("illustrated eyes and accessories stay within their original painting", () => {
+  for (const [id, [pin, ...eyes]] of Object.entries(context.expressions)) {
+    assert.ok(eyes.length === 1 || eyes.length === 2, id);
+    for (const [x, y] of [pin, ...eyes]) {
+      assert.ok(x > 0 && x < 1672 && y > 0 && y < 941, id);
+    }
+    for (const [, , radius, skin] of eyes) {
+      assert.ok(radius > 6 && radius < 50, id);
+      assert.match(skin, /^#[0-9a-f]{6}$/);
+    }
+    if (eyes.length === 2) assert.ok(eyes[1][0] > eyes[0][0], id);
   }
 });
 

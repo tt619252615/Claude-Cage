@@ -121,7 +121,7 @@ func init() {
 		if s.Layered {
 			fmt.Fprintf(&css, "  --herdr-figure:url(\"/cage-lan/%s-figure-v2.webp\");\n", s.ID)
 		} else {
-			css.WriteString("  --scene-position:right 22%;\n")
+			css.WriteString("  --scene-y:22%;\n")
 		}
 		css.WriteString("}\n")
 		icon, err := workbenchIcons.ReadFile(s.Mark + ".svg")
