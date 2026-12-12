@@ -2,6 +2,21 @@
 
 这套部署以 Claude-Cage 0.1.8 (9a35a1452cc8) 为基线. 标准 Cage 后端继续监听回环地址, 由独立 HTTPS 入口接入局域网. Herdr 0.9.5 继续管理终端和 Agent, 网页只负责渲染标签的图标与动效.
 
+### 使用 v0.1.8-thor.2 更新包
+
+[下载更新包和 SHA256SUMS](https://github.com/tt619252615/Claude-Cage/releases/tag/v0.1.8-thor.2). 适用于已有 Cage 0.1.8 的 Linux x86_64 主机. 新部署请从第 1 节开始.
+
+```sh
+sha256sum -c SHA256SUMS
+tar -xzf cage-0.1.8-thor.2-linux-amd64.tar.gz
+cd cage-0.1.8-thor.2-linux-amd64
+./cage version
+./cage verify-web-assets
+```
+
+- 只更新网页样式时, 备份并替换工作台入口的 `cage-lan`, 重启 `cage-lan.service` 后刷新页面. Herdr 主题下的选中标签和图标使用相同底色, 侧栏突出当前项目, 翻译按钮避开底部状态栏.
+- 更新资源限额时, 先阅读下方的停机与回滚说明. 备份后将 `cage` 安装到原后端位置, 保留同目录的原版 `mihomo`. 压缩包不含代理核心, 客机镜像或 Herdr 可执行文件.
+
 ## 1. 先搭好原版 Cage
 
 用 [Cage 云端部署](../cloud/README.md) 在 Linux x86_64 准备 rootless 容器和 Cage 后端. NixOS 可参考同目录单元的依赖, 用本机实际的软件路径补齐 PATH. 先完成 Cage 自己的账号、网络出口和客机初始化, 验证原工作台可用.

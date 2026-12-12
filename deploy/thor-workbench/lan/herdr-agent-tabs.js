@@ -2,8 +2,10 @@ function cageHerdrAgentTabs(terminal, host, socket, view) {
   const prefix = "cage-herdr-tabs;";
   const markers = { working: "▶", blocked: "!", done: "✓", idle: "" };
   const programs = new Set(["claude", "codex", "agent", "shell"]);
+  const chrome = new Map([[0x89b4fa, "active"], [0x313244, "tab"], [0x1e1e2e, "strip"], [0x181825, "strip"]]);
   let frame;
   let layer;
+  let tabRow;
   let tabs = new Map();
   let pending = null;
 
@@ -11,6 +13,9 @@ function cageHerdrAgentTabs(terminal, host, socket, view) {
     layer?.remove();
     layer = undefined;
     tabs.clear();
+    tabRow?.removeAttribute("data-cage-herdr-tab-row");
+    tabRow?.style.removeProperty("--herdr-tab-start");
+    tabRow = undefined;
   }
 
   function paint() {
@@ -34,11 +39,13 @@ function cageHerdrAgentTabs(terminal, host, socket, view) {
       screen.append(layer);
     }
     const visible = new Set();
+    let firstTab;
     for (const [col, row, program, status] of frame[1]) {
       const line = active.getLine(active.viewportY + row);
       const cell = line?.getCell(col);
       const next = line?.getCell(col + 1);
       if (!cell || !next || cell.getChars().trim() !== markers[status] || next.getChars().trim()) continue;
+      if (!firstTab || col < firstTab[0]) firstTab = [col, row];
       const key = row * terminal.cols + col;
       visible.add(key);
       let tile = tabs.get(key);
@@ -53,6 +60,12 @@ function cageHerdrAgentTabs(terminal, host, socket, view) {
       }
       if (tile.dataset.program !== program) tile.dataset.program = program;
       if (tile.dataset.status !== status) tile.dataset.status = status;
+      const tone = cell.isBgRGB() && chrome.get(cell.getBgColor());
+      if (tone) {
+        if (tile.dataset.tone !== tone) tile.dataset.tone = tone;
+      } else if (tile.hasAttribute("data-tone")) {
+        tile.removeAttribute("data-tone");
+      }
       const background = cell.isBgRGB()
         ? "#" + cell.getBgColor().toString(16).padStart(6, "0")
         : terminal.options.theme?.background;
@@ -62,6 +75,14 @@ function cageHerdrAgentTabs(terminal, host, socket, view) {
       tile.style.width = 200 / terminal.cols + "%";
       tile.style.height = 100 / terminal.rows + "%";
     }
+    const actualRow = firstTab && screen.querySelector(".xterm-rows")?.children[firstTab[1]];
+    if (tabRow !== actualRow) {
+      tabRow?.removeAttribute("data-cage-herdr-tab-row");
+      tabRow?.style.removeProperty("--herdr-tab-start");
+      tabRow = actualRow;
+      tabRow?.setAttribute("data-cage-herdr-tab-row", "");
+    }
+    if (tabRow) tabRow.style.setProperty("--herdr-tab-start", Math.max(0, firstTab[0] - 1) * 100 / terminal.cols + "%");
     for (const [key, tile] of tabs) {
       if (visible.has(key)) continue;
       tile.remove();

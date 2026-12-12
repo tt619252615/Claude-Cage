@@ -215,3 +215,119 @@
 @media (prefers-reduced-motion: reduce) {
   .cage-herdr-agent-tab[data-status="working"] .cage-herdr-agent-mark::after { animation: none; }
 }
+
+/* The workbench frame stays quiet so the active terminal and artwork lead. */
+:root[data-cage-preset^="herdr-"] {
+  --cage-frame-rule: color-mix(in srgb, var(--line) 66%, transparent);
+  --cage-rail: color-mix(in srgb, var(--sidebar) 78%, var(--paper));
+  --cage-current: color-mix(in srgb, var(--accent) 17%, var(--cage-rail));
+  --cage-tab-strip: color-mix(in srgb, var(--chrome) 68%, var(--paper));
+  --cage-tab-surface: color-mix(in srgb, var(--selected) 53%, var(--cage-tab-strip));
+  --cage-tab-active: color-mix(in srgb, var(--accent) 37%, var(--cage-tab-strip));
+}
+:root[data-cage-preset^="herdr-"] .workbench-shell {
+  .workspace-sidebar {
+    background: var(--cage-rail);
+    border-color: var(--cage-frame-rule);
+  }
+
+  .sidebar-top, .sidebar-scroll, .sidebar-tabs {
+    border-color: var(--cage-frame-rule);
+  }
+
+  .sidebar-navigation { gap: 2px; padding-block: 6px 9px; }
+
+  .sidebar-section-heading {
+    font-size: .7857rem;
+    letter-spacing: .06em;
+    font-weight: 600;
+  }
+
+  .project-heading.current-project .project-disclosure {
+    font-weight: 650;
+  }
+
+  .project-heading.current-project .project-disclosure > svg:first-child {
+    color: var(--accent);
+  }
+
+  .sidebar-tab.active, .sidebar-link.selected, .sidebar-browser-row.selected {
+    color: var(--strong);
+    background: var(--cage-current);
+    box-shadow: inset 2px 0 var(--accent);
+  }
+
+  .sidebar-tab.active > button[role="tab"] {
+    font-weight: 600;
+  }
+
+  .sidebar-tab.active > button[role="tab"] > svg:first-child {
+    color: var(--accent);
+  }
+
+  :is(.sidebar-link, .project-disclosure, .sidebar-tab > button[role="tab"]):focus-visible {
+    outline: 2px solid var(--focus);
+    outline-offset: -2px;
+  }
+
+  .terminal-chrome .content-heading {
+    background: color-mix(in srgb, var(--toolbar) 76%, var(--paper));
+    border-bottom-color: var(--cage-frame-rule);
+  }
+
+  .terminal-chrome .content-breadcrumb > button { color: var(--muted); }
+  .terminal-chrome .current-title { color: var(--strong); font-weight: 650; }
+
+  .workbench-main .status-bar {
+    background: var(--cage-tab-strip);
+    border-top-color: var(--cage-frame-rule);
+  }
+}
+
+/* Mark only the Herdr-owned tab row, never the ANSI colors inside a pane. */
+:root[data-cage-preset^="herdr-"] .terminal-host[data-cage-herdr] {
+  .xterm-rows { text-shadow: 0 1px 2px rgb(10 19 23 / .65); }
+
+  .xterm-rows > [data-cage-herdr-tab-row] {
+    background: linear-gradient(90deg, transparent var(--herdr-tab-start), var(--cage-tab-strip) var(--herdr-tab-start));
+    text-shadow: none;
+
+    span:not(.xterm-cursor, .xterm-decoration-top) {
+      &:is([style*="background-color:#89b4fa"], [style*="background-color: rgb(137, 180, 250)"]) {
+        background-color: var(--cage-tab-active) !important;
+        color: var(--strong) !important;
+        box-shadow: inset 0 -2px var(--accent);
+      }
+
+      &:is([style*="background-color:#313244"], [style*="background-color: rgb(49, 50, 68)"]) {
+        background-color: var(--cage-tab-surface) !important;
+        color: var(--ink) !important;
+      }
+
+      &:is([style*="background-color:#1e1e2e"], [style*="background-color: rgb(30, 30, 46)"],
+           [style*="background-color:#181825"], [style*="background-color: rgb(24, 24, 37)"]) {
+        background-color: var(--cage-tab-strip) !important;
+      }
+    }
+  }
+
+  .cage-herdr-agent-tab[data-tone="tab"] { background-color: var(--cage-tab-surface) !important; }
+  .cage-herdr-agent-tab[data-tone="strip"] { background-color: var(--cage-tab-strip) !important; }
+  .cage-herdr-agent-tab[data-tone="active"] {
+    background-color: var(--cage-tab-active) !important;
+    box-shadow: inset 0 -2px var(--accent);
+  }
+}
+
+:root[data-cage-preset^="herdr-"] #cage-web-translation {
+  bottom: max(42px, calc(env(safe-area-inset-bottom, 0px) + 38px));
+}
+:root[data-cage-preset^="herdr-"] #cage-web-translation .cage-translation-toggle:not(:disabled) {
+  border-color: var(--cage-frame-rule);
+  background: var(--cage-tab-strip);
+  color: var(--ink);
+}
+:root[data-cage-preset^="herdr-"] #cage-web-translation .cage-translation-panel {
+  border-color: var(--cage-frame-rule);
+  border-radius: 10px;
+}

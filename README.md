@@ -16,7 +16,7 @@
 
 </div>
 
-这个 fork 的 NixOS / Thor 工作台扩展见 [部署与维护说明](deploy/thor-workbench/README.md).
+**Thor 工作台 v0.1.8-thor.2** 基于上游 v0.1.8, 提高了多 Agent 环境的任务上限, 并让 Herdr 的状态图标和标签栏跟随工作台主题. [下载 Linux x86_64 更新包](https://github.com/tt619252615/Claude-Cage/releases/tag/v0.1.8-thor.2) | [部署与维护说明](deploy/thor-workbench/README.md)
 
 ## 受够了 Anthropic
 
