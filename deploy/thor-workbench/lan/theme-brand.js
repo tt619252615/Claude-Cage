@@ -6,6 +6,14 @@ function cageThemeBrand(root, theme) {
     ["herdr-window", ["window", "window-figure-v2", [0, -40, 1086], [202, 32, 534]]],
     ["herdr-night", ["moon", "night-figure-v2", [0, -40, 1086], [220, 64, 548]]],
     ["herdr-amber", ["book", "amber", [929, 37, 743], [1110, 66, 370]]],
+    ["herdr-snow", ["snowflake", "snow-v2", [1080, 0, 610], [1206, 60, 400]]],
+    ["herdr-lotus", ["firefly", "lotus-v2", [1050, 44, 663], [1198, 80, 396]]],
+    ["herdr-sea", ["sail", "sea-v2", [1070, 30, 623], [1196, 70, 390]]],
+    ["herdr-gpt", ["cube", "gpt-v2", [1000, 0, 590], [1115, 14, 380]]],
+    ["herdr-grok", ["orbit", "grok-v2", [1040, 0, 610], [1164, 66, 381]]],
+    ["herdr-gemini", ["twins", "gemini-v2", [1144, 93, 530], [1240, 121, 340]]],
+    ["herdr-deepseek", ["whale", "deepseek-v2", [1104, 22, 568], [1218, 55, 366]]],
+    ["herdr-qwen", ["lantern", "qwen-v2", [1092, 0, 560], [1194, 35, 350]]],
   ]);
   const [mark, source, banner, face] = scenes.get(theme.preset) || [];
   const href = mark ? "/cage-lan/" + mark + ".svg" : "/cage.png";

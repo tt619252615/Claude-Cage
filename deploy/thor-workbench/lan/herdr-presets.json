@@ -133,5 +133,234 @@
         "brightBlue": "#bfdbe3", "brightMagenta": "#e0b6db", "brightCyan": "#c1dfd6", "brightWhite": "#fff0d8"
       }
     }
+  },
+  {
+    "id": "herdr-snow",
+    "name": "雪松灯火",
+    "group": "阅读",
+    "description": "松枝接住了新雪, 她提着一盏灯等你回家.",
+    "dark": {
+      "accent": "#a8d4ff",
+      "surface": "#141f35",
+      "ink": "#eef7ff",
+      "contrast": 60,
+      "colors": {
+        "chrome": "#1d2a41", "chromeDark": "#141f35", "sidebar": "#1a263d", "sidebarInk": "#eef7ff",
+        "toolbar": "#1b283f", "toolbarInk": "#eef7ff", "strong": "#fff8ee", "muted": "#adb6c2",
+        "line": "#394c68", "input": "#202d45", "button": "#a8d4ff", "buttonInk": "#141f35",
+        "accentInk": "#141f35", "focus": "#a8d4ff", "link": "#a8d4ff", "hover": "#26354d",
+        "selected": "#32435d", "selection": "#455b78", "success": "#b1e0b8", "warning": "#f4d395",
+        "danger": "#ffaba4", "inactive": "#7495b8"
+      },
+      "terminal": {
+        "background": "#141f35", "foreground": "#eef7ff", "cursor": "#a8d4ff", "cursorAccent": "#141f35",
+        "selectionBackground": "#455b78", "black": "#1a263d", "red": "#f0a998", "green": "#b1cd96",
+        "yellow": "#edc58c", "blue": "#a1c5fd", "magenta": "#e5b9e9", "cyan": "#99dceb",
+        "white": "#eef7ff", "brightBlack": "#7495b8", "brightRed": "#ffccba", "brightGreen": "#d8efbb",
+        "brightYellow": "#f5dda4", "brightBlue": "#bbd9e7", "brightMagenta": "#dfc1d6", "brightCyan": "#b9e5d6",
+        "brightWhite": "#fff8ee"
+      }
+    }
+  },
+  {
+    "id": "herdr-lotus",
+    "name": "柳岸流萤",
+    "group": "阅读",
+    "description": "夏夜的第一只萤火虫, 停在了她的指尖.",
+    "dark": {
+      "accent": "#b1dd96",
+      "surface": "#122822",
+      "ink": "#f0f9eb",
+      "contrast": 60,
+      "colors": {
+        "chrome": "#1c3329", "chromeDark": "#122822", "sidebar": "#182f27", "sidebarInk": "#f0f9eb",
+        "toolbar": "#1a3128", "toolbarInk": "#f0f9eb", "strong": "#fffbee", "muted": "#adbaaf",
+        "line": "#3a553f", "input": "#1f362b", "button": "#b1dd96", "buttonInk": "#122822",
+        "accentInk": "#122822", "focus": "#b1dd96", "link": "#b1dd96", "hover": "#253e30",
+        "selected": "#324c39", "selection": "#466448", "success": "#b1e0b8", "warning": "#f4d395",
+        "danger": "#ffaba4", "inactive": "#799e6d"
+      },
+      "terminal": {
+        "background": "#122822", "foreground": "#f0f9eb", "cursor": "#b1dd96", "cursorAccent": "#122822",
+        "selectionBackground": "#466448", "black": "#182f27", "red": "#f0a998", "green": "#b1cd96",
+        "yellow": "#edc58c", "blue": "#a4c7e2", "magenta": "#e8bbc9", "cyan": "#9ddfc3",
+        "white": "#f0f9eb", "brightBlack": "#799e6d", "brightRed": "#ffccba", "brightGreen": "#d8efbb",
+        "brightYellow": "#f5dda4", "brightBlue": "#bbd9e7", "brightMagenta": "#dfc1d6", "brightCyan": "#b9e5d6",
+        "brightWhite": "#fffbee"
+      }
+    }
+  },
+  {
+    "id": "herdr-sea",
+    "name": "暮色邮站",
+    "group": "阅读",
+    "description": "沿海列车还没进站, 她的信先到了.",
+    "dark": {
+      "accent": "#ffa7ac",
+      "surface": "#301f30",
+      "ink": "#ffeeef",
+      "contrast": 60,
+      "colors": {
+        "chrome": "#3c2737", "chromeDark": "#301f30", "sidebar": "#382435", "sidebarInk": "#ffeeef",
+        "toolbar": "#3a2636", "toolbarInk": "#ffeeef", "strong": "#fff7f0", "muted": "#c1b0b6",
+        "line": "#64414f", "input": "#412a3a", "button": "#ffa7ac", "buttonInk": "#301f30",
+        "accentInk": "#301f30", "focus": "#ffa7ac", "link": "#ffa7ac", "hover": "#492f3f",
+        "selected": "#593a49", "selection": "#744c59", "success": "#b1e0b8", "warning": "#f4d395",
+        "danger": "#ffaba4", "inactive": "#b77781"
+      },
+      "terminal": {
+        "background": "#301f30", "foreground": "#ffeeef", "cursor": "#ffa7ac", "cursorAccent": "#301f30",
+        "selectionBackground": "#744c59", "black": "#382435", "red": "#f0a998", "green": "#b1cd96",
+        "yellow": "#edc58c", "blue": "#b7bae8", "magenta": "#ffabd0", "cyan": "#bacbcb",
+        "white": "#ffeeef", "brightBlack": "#b77781", "brightRed": "#ffccba", "brightGreen": "#d8efbb",
+        "brightYellow": "#f5dda4", "brightBlue": "#bbd9e7", "brightMagenta": "#dfc1d6", "brightCyan": "#b9e5d6",
+        "brightWhite": "#fff7f0"
+      }
+    }
+  },
+  {
+    "id": "herdr-gpt",
+    "name": "GPT 绿意工坊",
+    "group": "阅读",
+    "description": "黄铜齿轮缓缓咬合, 她掌心的方块亮了起来.",
+    "companion": true,
+    "dark": {
+      "accent": "#85dfbc",
+      "surface": "#102922",
+      "ink": "#e8f9f2",
+      "contrast": 60,
+      "colors": {
+        "chrome": "#17342b", "chromeDark": "#102922", "sidebar": "#153028", "sidebarInk": "#e8f9f2",
+        "toolbar": "#16322a", "toolbarInk": "#e8f9f2", "strong": "#fff9ed", "muted": "#a7bbb4",
+        "line": "#2d5648", "input": "#19382e", "button": "#85dfbc", "buttonInk": "#102922",
+        "accentInk": "#102922", "focus": "#85dfbc", "link": "#85dfbc", "hover": "#1e3f34",
+        "selected": "#274d41", "selection": "#376555", "success": "#b1e0b8", "warning": "#f4d395",
+        "danger": "#ffaba4", "inactive": "#5c9f86"
+      },
+      "terminal": {
+        "background": "#102922", "foreground": "#e8f9f2", "cursor": "#85dfbc", "cursorAccent": "#102922",
+        "selectionBackground": "#376555", "black": "#153028", "red": "#f0a998", "green": "#b1cd96",
+        "yellow": "#edc58c", "blue": "#98c8ec", "magenta": "#dabcd4", "cyan": "#8ce0d1",
+        "white": "#e8f9f2", "brightBlack": "#5c9f86", "brightRed": "#ffccba", "brightGreen": "#d8efbb",
+        "brightYellow": "#f5dda4", "brightBlue": "#bbd9e7", "brightMagenta": "#dfc1d6", "brightCyan": "#b9e5d6",
+        "brightWhite": "#fff9ed"
+      }
+    }
+  },
+  {
+    "id": "herdr-grok",
+    "name": "Grok 星轨领航",
+    "group": "阅读",
+    "description": "穿过彗星的长尾, 她拨动星环, 校准下一段航线.",
+    "companion": true,
+    "dark": {
+      "accent": "#b0befc",
+      "surface": "#171c31",
+      "ink": "#f0f3fe",
+      "contrast": 60,
+      "colors": {
+        "chrome": "#20263d", "chromeDark": "#171c31", "sidebar": "#1d2239", "sidebarInk": "#f0f3fe",
+        "toolbar": "#1f243b", "toolbarInk": "#f0f3fe", "strong": "#fbfbff", "muted": "#afb2c0",
+        "line": "#3d4464", "input": "#232941", "button": "#b0befc", "buttonInk": "#171c31",
+        "accentInk": "#171c31", "focus": "#b0befc", "link": "#b0befc", "hover": "#292f49",
+        "selected": "#363c5a", "selection": "#495174", "success": "#b1e0b8", "warning": "#f4d395",
+        "danger": "#ffaba4", "inactive": "#7a85b5"
+      },
+      "terminal": {
+        "background": "#171c31", "foreground": "#f0f3fe", "cursor": "#b0befc", "cursorAccent": "#171c31",
+        "selectionBackground": "#495174", "black": "#1d2239", "red": "#f0a998", "green": "#b1cd96",
+        "yellow": "#edc58c", "blue": "#a3c0fc", "magenta": "#e7b2e8", "cyan": "#9cd4e9",
+        "white": "#f0f3fe", "brightBlack": "#7a85b5", "brightRed": "#ffccba", "brightGreen": "#d8efbb",
+        "brightYellow": "#f5dda4", "brightBlue": "#bbd9e7", "brightMagenta": "#dfc1d6", "brightCyan": "#b9e5d6",
+        "brightWhite": "#fbfbff"
+      }
+    }
+  },
+  {
+    "id": "herdr-gemini",
+    "name": "Gemini 双星谣",
+    "group": "阅读",
+    "description": "蓝星与粉星绕过穹顶, 在她的掌心相遇.",
+    "companion": true,
+    "dark": {
+      "accent": "#b4b2ff",
+      "surface": "#202044",
+      "ink": "#f1f0ff",
+      "contrast": 60,
+      "colors": {
+        "chrome": "#29294f", "chromeDark": "#202044", "sidebar": "#26264b", "sidebarInk": "#f1f0ff",
+        "toolbar": "#27274d", "toolbarInk": "#f1f0ff", "strong": "#fff5f9", "muted": "#b2b2c7",
+        "line": "#454473", "input": "#2c2c53", "button": "#b4b2ff", "buttonInk": "#202044",
+        "accentInk": "#202044", "focus": "#b4b2ff", "link": "#b4b2ff", "hover": "#32325a",
+        "selected": "#3e3d69", "selection": "#515082", "success": "#b1e0b8", "warning": "#f4d395",
+        "danger": "#ffaba4", "inactive": "#807fbe"
+      },
+      "terminal": {
+        "background": "#202044", "foreground": "#f1f0ff", "cursor": "#b4b2ff", "cursorAccent": "#202044",
+        "selectionBackground": "#515082", "black": "#26264b", "red": "#f0a998", "green": "#b1cd96",
+        "yellow": "#edc58c", "blue": "#a4bcfd", "magenta": "#e8aee9", "cyan": "#9ecfeb",
+        "white": "#f1f0ff", "brightBlack": "#807fbe", "brightRed": "#ffccba", "brightGreen": "#d8efbb",
+        "brightYellow": "#f5dda4", "brightBlue": "#bbd9e7", "brightMagenta": "#dfc1d6", "brightCyan": "#b9e5d6",
+        "brightWhite": "#fff5f9"
+      }
+    }
+  },
+  {
+    "id": "herdr-deepseek",
+    "name": "DeepSeek 潜蓝",
+    "group": "阅读",
+    "description": "鲸歌穿过观测窗, 月光在贝壳里荡漾.",
+    "companion": true,
+    "dark": {
+      "accent": "#78d6fb",
+      "surface": "#0d2439",
+      "ink": "#e5f7fe",
+      "contrast": 60,
+      "colors": {
+        "chrome": "#132f45", "chromeDark": "#0d2439", "sidebar": "#112b41", "sidebarInk": "#e5f7fe",
+        "toolbar": "#122d43", "toolbarInk": "#e5f7fe", "strong": "#f3fcff", "muted": "#a4b8c3",
+        "line": "#28506a", "input": "#163249", "button": "#78d6fb", "buttonInk": "#0d2439",
+        "accentInk": "#0d2439", "focus": "#78d6fb", "link": "#78d6fb", "hover": "#1a3950",
+        "selected": "#224860", "selection": "#305f79", "success": "#b1e0b8", "warning": "#f4d395",
+        "danger": "#ffaba4", "inactive": "#5398b7"
+      },
+      "terminal": {
+        "background": "#0d2439", "foreground": "#e5f7fe", "cursor": "#78d6fb", "cursorAccent": "#0d2439",
+        "selectionBackground": "#305f79", "black": "#112b41", "red": "#f0a998", "green": "#b1cd96",
+        "yellow": "#edc58c", "blue": "#95c6fc", "magenta": "#d6b9e7", "cyan": "#87dde9",
+        "white": "#e5f7fe", "brightBlack": "#5398b7", "brightRed": "#ffccba", "brightGreen": "#d8efbb",
+        "brightYellow": "#f5dda4", "brightBlue": "#bbd9e7", "brightMagenta": "#dfc1d6", "brightCyan": "#b9e5d6",
+        "brightWhite": "#f3fcff"
+      }
+    }
+  },
+  {
+    "id": "herdr-qwen",
+    "name": "千问 紫藤灯",
+    "group": "阅读",
+    "description": "廊下藤花沾了晚露, 她提灯走过江南的小桥.",
+    "companion": true,
+    "dark": {
+      "accent": "#e1acf9",
+      "surface": "#2a1b37",
+      "ink": "#f9effe",
+      "contrast": 60,
+      "colors": {
+        "chrome": "#352443", "chromeDark": "#2a1b37", "sidebar": "#31213f", "sidebarInk": "#f9effe",
+        "toolbar": "#332241", "toolbarInk": "#f9effe", "strong": "#fff8ef", "muted": "#bbafc2",
+        "line": "#583f68", "input": "#392747", "button": "#e1acf9", "buttonInk": "#2a1b37",
+        "accentInk": "#2a1b37", "focus": "#e1acf9", "link": "#e1acf9", "hover": "#402c4e",
+        "selected": "#4f385e", "selection": "#664b77", "success": "#b1e0b8", "warning": "#f4d395",
+        "danger": "#ffaba4", "inactive": "#a179b5"
+      },
+      "terminal": {
+        "background": "#2a1b37", "foreground": "#f9effe", "cursor": "#e1acf9", "cursorAccent": "#2a1b37",
+        "selectionBackground": "#664b77", "black": "#31213f", "red": "#f0a998", "green": "#b1cd96",
+        "yellow": "#edc58c", "blue": "#b0bbfb", "magenta": "#f6ade7", "cyan": "#afcde8",
+        "white": "#f9effe", "brightBlack": "#a179b5", "brightRed": "#ffccba", "brightGreen": "#d8efbb",
+        "brightYellow": "#f5dda4", "brightBlue": "#bbd9e7", "brightMagenta": "#dfc1d6", "brightCyan": "#b9e5d6",
+        "brightWhite": "#fff8ef"
+      }
+    }
   }
 ]

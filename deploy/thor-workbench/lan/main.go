@@ -45,6 +45,11 @@ var translationPanelJS []byte
 //go:embed translation-panel.css
 var translationPanelCSS []byte
 
+const galleryStylePath = "/cage-lan/scene-gallery.css"
+
+//go:embed scene-gallery.css
+var sceneGalleryCSS []byte
+
 //go:embed herdr-themes.css
 var herdrThemeCSS []byte
 
@@ -57,6 +62,7 @@ var terminalFontLicense []byte
 //go:embed herdr-*.webp
 var herdrImages embed.FS
 
+//go:embed snowflake.svg firefly.svg sail.svg cube.svg orbit.svg twins.svg whale.svg lantern.svg
 //go:embed claude.svg codex.svg starlight.svg paper-swallow.svg window.svg moon.svg letter.svg book.svg
 var workbenchIcons embed.FS
 
@@ -244,6 +250,8 @@ func lanHandler(c config, allowed []netip.Prefix, backend *url.URL, translator h
 			asset, contentType = terminalFont, "font/woff2"
 		case "/cage-lan/CascadiaMono-LICENSE.txt":
 			asset, contentType = terminalFontLicense, "text/plain; charset=utf-8"
+		case galleryStylePath:
+			asset, contentType = sceneGalleryCSS, "text/css; charset=utf-8"
 		case herdrStylePath:
 			asset, contentType = herdrThemeCSS, "text/css; charset=utf-8"
 		default:
@@ -296,7 +304,7 @@ func injectTerminalPaste(r *http.Response) error {
 	}
 	// Load before Cage's module so the capture handler runs before xterm's keys.
 	script := `<script src="` + terminalPastePath + `"></script><script src="` + webTranslationScriptPath + `"></script><link rel="stylesheet" href="` + webTranslationStylePath + `">`
-	html := strings.Replace(string(body), "<head>", "<head>"+script+`<link rel="stylesheet" href="`+herdrStylePath+`">`, 1)
+	html := strings.Replace(string(body), "<head>", "<head>"+script+`<link rel="stylesheet" href="`+herdrStylePath+`"><link rel="stylesheet" href="`+galleryStylePath+`">`, 1)
 	r.Body = io.NopCloser(strings.NewReader(html))
 	r.ContentLength = int64(len(html))
 	r.Header.Set("Content-Length", fmt.Sprint(len(html)))

@@ -17,22 +17,27 @@
 
 :root:is([data-cage-preset="herdr-rain"], [data-cage-preset="herdr-rain-original"], [data-cage-preset="herdr-window"], [data-cage-preset="herdr-night"]) {
   --herdr-wash: 25 38 51;
+}
+:root[data-cage-preset^="herdr-"] {
   --herdr-lilac: #dfc1d6;
   --herdr-teal: #afd9d4;
 }
 
+.scene-sheet [data-scene="herdr-rain"],
 :root[data-cage-preset="herdr-rain"] {
   --cage-highlight: #f5ab93;
   --cage-gold: #f2c98e;
   --cage-base: #1b1926;
   --herdr-art: url("/cage-lan/herdr-rain-refined-v2.webp");
 }
+.scene-sheet [data-scene="herdr-rain-original"],
 :root[data-cage-preset="herdr-rain-original"] {
   --cage-highlight: #98cec9;
   --cage-gold: #f3d1a0;
   --cage-base: #122b35;
   --herdr-art: url("/cage-lan/herdr-rain.webp");
 }
+.scene-sheet [data-scene="herdr-window"],
 :root[data-cage-preset="herdr-window"] {
   --cage-highlight: #a6d8b9;
   --cage-gold: #f4cb93;
@@ -42,6 +47,7 @@
   --herdr-lids: url("/cage-lan/herdr-window-lids-v2.webp");
   --herdr-wash: 25 45 44;
 }
+.scene-sheet [data-scene="herdr-night"],
 :root[data-cage-preset="herdr-night"] {
   --cage-highlight: #c9b6fc;
   --cage-gold: #f7d597;
@@ -52,6 +58,7 @@
   --herdr-wash: 29 36 54;
 }
 
+.scene-sheet [data-scene="herdr-amber"],
 :root[data-cage-preset="herdr-amber"] {
   --cage-highlight: #edac73;
   --cage-gold: #ffda96;
@@ -62,7 +69,80 @@
   --herdr-teal: #a6c9bf;
 }
 
-:is([data-cage-preset="herdr-rain"], [data-cage-preset="herdr-rain-original"], [data-cage-preset="herdr-amber"], [data-cage-preset="herdr-window"], [data-cage-preset="herdr-night"]) .terminal-host[data-cage-herdr] {
+.scene-sheet [data-scene="herdr-snow"],
+:root[data-cage-preset="herdr-snow"] {
+  --cage-highlight: #a8d4ff;
+  --cage-gold: #ffd193;
+  --cage-base: #141f35;
+  --herdr-art: url("/cage-lan/herdr-snow-v2.webp");
+  --herdr-wash: 20 31 53;
+  --scene-position: right 25%;
+}
+.scene-sheet [data-scene="herdr-lotus"],
+:root[data-cage-preset="herdr-lotus"] {
+  --cage-highlight: #b1dd96;
+  --cage-gold: #ffe495;
+  --cage-base: #122822;
+  --herdr-art: url("/cage-lan/herdr-lotus-v2.webp");
+  --herdr-wash: 18 40 34;
+  --scene-position: right 25%;
+}
+.scene-sheet [data-scene="herdr-sea"],
+:root[data-cage-preset="herdr-sea"] {
+  --cage-highlight: #ffa7ac;
+  --cage-gold: #ffd0a2;
+  --cage-base: #301f30;
+  --herdr-art: url("/cage-lan/herdr-sea-v2.webp");
+  --herdr-wash: 48 31 48;
+  --scene-position: right 25%;
+}
+.scene-sheet [data-scene="herdr-gpt"],
+:root[data-cage-preset="herdr-gpt"] {
+  --cage-highlight: #85dfbc;
+  --cage-gold: #ffda91;
+  --cage-base: #102922;
+  --herdr-art: url("/cage-lan/herdr-gpt-v2.webp");
+  --herdr-wash: 16 41 34;
+  --scene-position: right 32%;
+}
+.scene-sheet [data-scene="herdr-grok"],
+:root[data-cage-preset="herdr-grok"] {
+  --cage-highlight: #b0befc;
+  --cage-gold: #e3e7ff;
+  --cage-base: #171c31;
+  --herdr-art: url("/cage-lan/herdr-grok-v2.webp");
+  --herdr-wash: 23 28 49;
+  --scene-position: right 32%;
+}
+.scene-sheet [data-scene="herdr-gemini"],
+:root[data-cage-preset="herdr-gemini"] {
+  --cage-highlight: #b4b2ff;
+  --cage-gold: #ffbfdc;
+  --cage-base: #202044;
+  --herdr-art: url("/cage-lan/herdr-gemini-v2.webp");
+  --herdr-wash: 32 32 68;
+  --scene-position: right 32%;
+}
+.scene-sheet [data-scene="herdr-deepseek"],
+:root[data-cage-preset="herdr-deepseek"] {
+  --cage-highlight: #78d6fb;
+  --cage-gold: #b4efff;
+  --cage-base: #0d2439;
+  --herdr-art: url("/cage-lan/herdr-deepseek-v2.webp");
+  --herdr-wash: 13 36 57;
+  --scene-position: right 32%;
+}
+.scene-sheet [data-scene="herdr-qwen"],
+:root[data-cage-preset="herdr-qwen"] {
+  --cage-highlight: #e1acf9;
+  --cage-gold: #ffd59c;
+  --cage-base: #2a1b37;
+  --herdr-art: url("/cage-lan/herdr-qwen-v2.webp");
+  --herdr-wash: 42 27 55;
+  --scene-position: right 32%;
+}
+
+:root[data-cage-preset^="herdr-"] .terminal-host[data-cage-herdr] {
   --herdr-glaze: linear-gradient(90deg,
     rgb(var(--herdr-wash) / .99) 0%, rgb(var(--herdr-wash) / .92) 32%,
     rgb(var(--herdr-wash) / .78) 46%, rgb(var(--herdr-wash) / .22) 70%,
@@ -71,7 +151,7 @@
   background-image: var(--herdr-glaze), var(--herdr-art);
   background-size: cover;
   background-repeat: no-repeat;
-  background-position: right center;
+  background-position: var(--scene-position, right center);
 
   :is(.xterm, .xterm-viewport, .xterm-screen, .xterm-scrollable-element) {
     background-color: transparent !important;
@@ -143,7 +223,7 @@
 :root:is([data-cage-preset="herdr-window"], [data-cage-preset="herdr-night"]) .terminal-host[data-cage-herdr][data-herdr-blink] {
   --herdr-eye-frame: var(--herdr-lids);
 }
-:root:is([data-cage-preset="herdr-window"], [data-cage-preset="herdr-night"], [data-cage-preset="herdr-rain"])
+:root[data-cage-preset^="herdr-"]
   .terminal-host[data-cage-herdr] .xterm-rows > div:has(~ [data-herdr-composer-rule] ~ [data-herdr-composer-rule])
   > [data-herdr-sent-cell]:not(.xterm-decoration-top, .xterm-cursor) {
   background-color: transparent !important;
@@ -544,7 +624,7 @@
   background: linear-gradient(90deg, var(--cage-chrome), rgb(var(--herdr-wash) / .93) 32%,
     rgb(var(--herdr-wash) / .6) 51%, rgb(var(--herdr-wash) / .12) 85%),
     var(--herdr-figure, none) right 4% bottom / min(45%, 62vh) auto no-repeat,
-    var(--herdr-art) right center / cover no-repeat, var(--paper);
+    var(--herdr-art) var(--scene-position, right center) / cover no-repeat, var(--paper);
   justify-items: start;
   padding-inline: clamp(28px, 6vw, 120px);
   .welcome-content { text-align: left; padding-bottom: 0; width: min(100%, 440px); }
@@ -724,7 +804,7 @@
   .settings-page .appearance-theme-card.current .theme-miniature {
     background: linear-gradient(90deg, var(--cage-chrome), transparent 75%),
       var(--herdr-figure, none) right 6% top / auto 155% no-repeat,
-      var(--herdr-art) right center / cover no-repeat !important;
+      var(--herdr-art) var(--scene-position, right center) / cover no-repeat !important;
   }
   .appearance-theme-card.current .mini-sidebar { background: var(--cage-rail) !important; }
   .appearance-theme-card.current .mini-content { max-width: 46%; }

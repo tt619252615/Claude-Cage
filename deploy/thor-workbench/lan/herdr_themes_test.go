@@ -19,7 +19,15 @@ func TestHerdrPresetsAndArtwork(t *testing.T) {
 		}
 	}
 	wallpapers := map[string]string{
-		"herdr-rain": "herdr-rain-refined-v2", "herdr-rain-original": "herdr-rain", "herdr-amber": "herdr-amber",
+		"herdr-snow":     "herdr-snow-v2",
+		"herdr-lotus":    "herdr-lotus-v2",
+		"herdr-sea":      "herdr-sea-v2",
+		"herdr-gpt":      "herdr-gpt-v2",
+		"herdr-grok":     "herdr-grok-v2",
+		"herdr-gemini":   "herdr-gemini-v2",
+		"herdr-deepseek": "herdr-deepseek-v2",
+		"herdr-qwen":     "herdr-qwen-v2",
+		"herdr-rain":     "herdr-rain-refined-v2", "herdr-rain-original": "herdr-rain", "herdr-amber": "herdr-amber",
 		"herdr-window": "herdr-window-room-v2", "herdr-night": "herdr-night-room-v2",
 	}
 	if err := json.Unmarshal(herdrPresets, &presets); err != nil || len(presets) != len(wallpapers) {
@@ -43,7 +51,7 @@ func TestHerdrPresetsAndArtwork(t *testing.T) {
 		}
 	}
 	names, err := herdrImages.ReadDir(".")
-	if err != nil || len(names) != 10 {
+	if err != nil || len(names) != len(presets)+5 {
 		t.Fatalf("missing embedded artwork files: %v", err)
 	}
 	for _, name := range names {
@@ -126,7 +134,7 @@ func TestThemeIconsServedLocally(t *testing.T) {
 	h := testHandler(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		t.Fatalf("unexpected upstream request for %s", r.URL.Path)
 	}))
-	for _, name := range []string{"paper-swallow", "window", "moon", "letter", "book", "starlight", "claude", "codex"} {
+	for _, name := range []string{"snowflake", "firefly", "sail", "cube", "orbit", "twins", "whale", "lantern", "paper-swallow", "window", "moon", "letter", "book", "starlight", "claude", "codex"} {
 		r := httptest.NewRequest("GET", "https://"+testConfig.Listen+"/cage-lan/"+name+".svg", nil)
 		r.RemoteAddr = "192.168.50.25:50000"
 		w := httptest.NewRecorder()
@@ -171,6 +179,28 @@ func TestTerminalFontAssets(t *testing.T) {
 		h.ServeHTTP(w, req)
 		if w.Code != 200 || !strings.HasPrefix(w.Header().Get("Content-Type"), asset.mime) || !bytes.HasPrefix(w.Body.Bytes(), []byte(asset.prefix)) {
 			t.Errorf("invalid response for %s", path)
+		}
+	}
+}
+
+func TestSceneGalleryPatchIsAtomic(t *testing.T) {
+	anchors := []string{
+		"function Kn(e,t,n){let r=Hn[t]?.[n];",
+		"className:`sidebar-top`,children:[",
+		"className:`welcome`,children:",
+	}
+	raw := strings.Join(anchors, "\n")
+	got := string(patchSceneGallery([]byte(raw)))
+	for _, hook := range []string{"function CageSceneGallery(", "(0,V.jsx)(CageSceneGallery,{}),", "onClick:cageSceneSpark,"} {
+		if strings.Count(got, hook) != 1 {
+			t.Errorf("expected one gallery hook %q", hook)
+		}
+	}
+	for _, anchor := range anchors {
+		for _, changed := range []string{strings.Replace(raw, anchor, "", 1), raw + anchor} {
+			if string(patchSceneGallery([]byte(changed))) != changed {
+				t.Errorf("applied partial gallery patch with unknown binding %q", anchor)
+			}
 		}
 	}
 }

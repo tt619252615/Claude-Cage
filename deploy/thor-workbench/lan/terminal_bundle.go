@@ -30,6 +30,22 @@ var terminalFontJS string
 //go:embed theme-brand.js
 var themeBrandJS string
 
+//go:embed scene-gallery.js
+var sceneGalleryJS string
+
+// Cage 0.1.8 exposes the catalog (Vn), applyThemePreset (Kn) and useAppearance (ur)
+// in the same scope. Keep the gallery out of unknown bundles.
+func patchSceneGallery(body []byte) []byte {
+	const catalog = "function Kn(e,t,n){let r=Hn[t]?.[n];"
+	const heading = "className:`sidebar-top`,children:["
+	const home = "className:`welcome`,children:"
+	return patchUniqueBindings(body, [][2]string{
+		{catalog, sceneGalleryJS + "\n" + catalog},
+		{heading, heading + "(0,V.jsx)(CageSceneGallery,{}),"},
+		{home, "className:`welcome`,onClick:cageSceneSpark,children:"},
+	})
+}
+
 //go:embed sidebar.js
 var sidebarJS string
 
@@ -111,6 +127,7 @@ func patchTerminalBundle(r *http.Response) error {
 		return fmt.Errorf("unexpected Cage terminal bundle")
 	}
 	body = patchSidebar(body)
+	body = patchSceneGallery(body)
 	body = patchTerminalFont(body)
 	var presets bytes.Buffer
 	if err := json.Compact(&presets, herdrPresets); err != nil {
