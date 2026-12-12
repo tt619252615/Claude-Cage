@@ -54,9 +54,6 @@ func (r *Runtime) Prepare(ctx context.Context, log io.Writer) error {
 	if !rootless {
 		return errors.New("Cage 只允许使用独立 rootless 容器引擎")
 	}
-	if err := r.ensureResourceSlice(ctx); err != nil {
-		return err
-	}
 	container, err := r.inspectContainer(ctx)
 	if err != nil {
 		return err
@@ -69,6 +66,9 @@ func (r *Runtime) Prepare(ctx context.Context, log io.Writer) error {
 			return errors.New("已有容器缺少宿主资源边界；未重建或删除原数据")
 		}
 		return r.recordStorage(ctx, container.ID)
+	}
+	if err := r.ensureResourceSlice(ctx); err != nil {
+		return err
 	}
 	for _, device := range []string{"/dev/fuse", "/dev/net/tun"} {
 		info, err := os.Stat(device)

@@ -40,14 +40,17 @@ func (r *Runtime) updateResources(ctx context.Context, containerID string) error
 		return err
 	}
 	if container == nil || container.ID != containerID {
-		return errors.New("容器身份已变化，请重新启动环境")
+		return errors.New("容器身份已变化, 请重新启动环境")
+	}
+	if container.State.Running {
+		return errors.New("容器仍在运行, 请先停止环境再调整资源")
 	}
 	args := resourceUpdate(container, r.config)
 	if args == nil {
 		return nil
 	}
 	if _, err := r.output(ctx, args...); err != nil {
-		return fmt.Errorf("无法把已有容器的资源限额更新为当前配置，已拒绝启动: %w", err)
+		return fmt.Errorf("无法把已有容器的资源限额更新为当前配置, 已拒绝启动: %w", err)
 	}
 	return nil
 }
@@ -56,14 +59,22 @@ func (r *Runtime) updateResources(ctx context.Context, containerID string) error
 // create-time limits to the current values, or nil when they already match.
 func resourceUpdate(container *engineContainer, configuration Config) []string {
 	host := container.HostConfig
-	if host.PidsLimit != nil && *host.PidsLimit == PIDLimit && host.NanoCpus == int64(configuration.CPUs)*1e9 && host.Memory == configuration.MemoryBytes {
+	args := []string{"update"}
+	if host.PidsLimit == nil || *host.PidsLimit != PIDLimit {
+		args = append(args, "--pids-limit", strconv.Itoa(PIDLimit))
+	}
+	if host.NanoCpus != int64(configuration.CPUs)*1e9 {
+		args = append(args, "--cpus", strconv.Itoa(configuration.CPUs))
+	}
+	// Preserve the existing swap policy on a PID-only migration.
+	if host.Memory != configuration.MemoryBytes {
+		args = append(args, "--memory", strconv.FormatInt(configuration.MemoryBytes, 10),
+			"--memory-swap", strconv.FormatInt(2*configuration.MemoryBytes, 10))
+	}
+	if len(args) == 1 {
 		return nil
 	}
-	// Create passes --memory alone, so the engine sets memory plus swap to
-	// twice the memory. Keep that ratio; raising --memory past the old total
-	// without --memory-swap is refused by the engine.
-	return []string{"update", "--pids-limit", strconv.Itoa(PIDLimit), "--cpus", strconv.Itoa(configuration.CPUs),
-		"--memory", strconv.FormatInt(configuration.MemoryBytes, 10), "--memory-swap", strconv.FormatInt(2*configuration.MemoryBytes, 10), container.ID}
+	return append(args, container.ID)
 }
 
 // The slice is the hard ceiling: the guest cannot see it. The container scope
@@ -81,7 +92,7 @@ func parseResourceEvidence(slice cgroupLimits, scope *cgroupLimits, mountinfo st
 	}
 	if scope != nil {
 		if _, err := parseLimits(*scope, configuration); err != nil {
-			return resourceEvidence{}, errors.New("容器自身的 CPU、内存或进程数限额与配置不一致；请停止环境后重新启动，Cage 会更新已有容器")
+			return resourceEvidence{}, errors.New("容器自身的 CPU, 内存或进程数限额与配置不一致. 请停止环境后重新启动, Cage 会更新已有容器")
 		}
 	}
 	cgroup2 := false

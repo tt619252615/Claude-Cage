@@ -8,6 +8,31 @@
 
 不要把当前主机的整个 HOME 交给客机. 只共享项目目录和明确要用的网络盘子目录. 代理链、Nix 缓存地址、SSH 配置、证书和凭据由部署者单独配置. 这套外观不会修改 Cage 客机的出口或复用 Claude 订阅作为 API.
 
+### 多 Agent 环境的进程和线程上限
+
+运行这份 fork 编译的 Linux 容器后端才能使用下面的限额. 只安装工作台入口或替换 Herdr 不会改变容器资源.
+
+| 范围 | 上限 | 生效时间 |
+| --- | ---: | --- |
+| 宿主为 Cage 创建的 slice 和容器 scope | 16384 | 创建容器或从停止状态启动 |
+| 客机工作用户 `user-1000.slice` | 8192 | 每次冷启动时, 建立项目共享和网络连接之前 |
+
+上限统计进程和线程总数. 所有终端共用工作用户额度, 它计入容器总额. 这不会增加 CPU 或内存容量. 构建镜像仍使用原来的 512 上限.
+
+容器迁移基于 [上游 #405](https://github.com/Lee-xeo/Claude-Cage/pull/405). 已有容器只更新与配置不符的项. 单独更新 PID 上限时保留 CPU, 内存和交换空间设置. 如果资源迁移失败或核验不通过, 启动会中止. 客机使用 `/run/systemd/system/user-1000.slice.d/90-cage-tasks.conf` 覆盖旧限额, 保留原有持久配置.
+
+在仓库根目录运行 `make cage VERSION=0.1.8-thor.2`, 然后运行 `_output/bin/cage verify-web-assets`. 这两步只生成和检查构建产物. 安排停机前记录原容器限额和出口 IP, 备份后端与配置. 保存工作并正常退出 Agent, 停止环境后再更换后端. 只刷新网页不会迁移限额.
+
+启动后先核对工作台的容器资源, 再从客机终端运行以下命令. 确认容器显示 16384, 工作用户显示 8192, 网络核验和出口 IP 符合预期后再启动 Agent.
+
+```sh
+cat /sys/fs/cgroup/pids.max
+systemctl show user-1000.slice -p TasksMax -p EffectiveTasksMax -p TasksCurrent
+cat /sys/fs/cgroup/user.slice/user-1000.slice/pids.max
+```
+
+回滚时先停止环境, 用该环境专用的 rootless 引擎将已有容器的 PID 上限恢复到升级前记录的值, 再恢复原后端. 客机里的临时配置会随容器停止而清除. 保留原容器和数据卷.
+
 ## 2. 启用 HTTPS 局域网入口
 
 在宿主安装 Go 1.26、jq 和 OpenSSH. 将 examples/lan.json 复制到 ~/.config/cage-launcher/lan.json, 把示例地址和网段改成自己的. 监听地址必须是宿主的私有 IPv4, 且包含在所允许的网段内.

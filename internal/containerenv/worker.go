@@ -94,9 +94,6 @@ func (r *Runtime) Start(ctx context.Context, configPath string, log io.Writer) e
 		return err
 	}
 	defer unlock()
-	if err := r.ensureResourceSlice(ctx); err != nil {
-		return err
-	}
 	inspection, err := r.Inspect(ctx)
 	if err != nil {
 		return err
@@ -123,6 +120,9 @@ func (r *Runtime) Start(ctx context.Context, configPath string, log io.Writer) e
 			return nil
 		}
 	} else {
+		if err := r.ensureResourceSlice(ctx); err != nil {
+			return err
+		}
 		if err := r.updateResources(ctx, inspection.State.ContainerID); err != nil {
 			return err
 		}
@@ -139,7 +139,11 @@ func (r *Runtime) Start(ctx context.Context, configPath string, log io.Writer) e
 		return err
 	}
 	if !inspection.State.Running {
-		if err := r.initializeMounts(ctx, inspection.State.ContainerID); err != nil {
+		err := r.initializeMounts(ctx, inspection.State.ContainerID)
+		if err == nil {
+			err = r.configureGuestTasks(ctx, inspection.State.ContainerID)
+		}
+		if err != nil {
 			stopCtx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 			_, _ = r.output(stopCtx, "stop", "--time", "20", inspection.State.ContainerID)
 			cancel()

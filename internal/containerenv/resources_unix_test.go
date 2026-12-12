@@ -13,14 +13,14 @@ import (
 
 // fakeEngine writes a shell engine that answers ls and inspect for one
 // container, logs every call and fails update when updateFails is set.
-func fakeEngine(t *testing.T, pidsLimit int64, updateFails bool) (*Runtime, string) {
+func fakeEngine(t *testing.T, pidsLimit int64, running, updateFails bool) (*Runtime, string) {
 	t.Helper()
 	dir := t.TempDir()
 	calls := filepath.Join(dir, "calls")
 	config := fixtureConfig()
 	config.Engine, config.Socket, config.Executable = "podman", "", filepath.Join(dir, "podman")
 	r := newRuntime(t.TempDir(), config)
-	inspect := fmt.Sprintf(`[{"Id":"c1","Config":{"Labels":{%q:%q}},"HostConfig":{"PidsLimit":%d,"NanoCpus":%d,"Memory":%d}}]`, profileLabel, r.identity, pidsLimit, int64(config.CPUs)*1e9, config.MemoryBytes)
+	inspect := fmt.Sprintf(`[{"Id":"c1","State":{"Running":%t},"Config":{"Labels":{%q:%q}},"HostConfig":{"PidsLimit":%d,"NanoCpus":%d,"Memory":%d}}]`, running, profileLabel, r.identity, pidsLimit, int64(config.CPUs)*1e9, config.MemoryBytes)
 	update := "exit 0"
 	if updateFails {
 		update = "echo 'update rejected' >&2; exit 1"
@@ -36,19 +36,19 @@ func fakeEngine(t *testing.T, pidsLimit int64, updateFails bool) (*Runtime, stri
 }
 
 func TestFailedResourceUpdateRefusesStart(t *testing.T) {
-	r, calls := fakeEngine(t, 1024, true)
+	r, calls := fakeEngine(t, 1024, false, true)
 	err := r.updateResources(context.Background(), "c1")
 	if err == nil || !strings.Contains(err.Error(), "已拒绝启动") || !strings.Contains(err.Error(), "update rejected") {
 		t.Fatalf("update failure was not reported as a refused start: %v", err)
 	}
 	log, _ := os.ReadFile(calls)
-	if !strings.Contains(string(log), fmt.Sprintf("update --pids-limit %d --cpus 2 --memory %d --memory-swap %d c1", PIDLimit, 4<<30, 8<<30)) {
+	if !strings.Contains(string(log), "update --pids-limit 16384 c1\n") {
 		t.Fatalf("engine calls:\n%s", log)
 	}
 }
 
 func TestCurrentContainerStartsWithoutUpdate(t *testing.T) {
-	r, calls := fakeEngine(t, PIDLimit, true)
+	r, calls := fakeEngine(t, PIDLimit, false, true)
 	if err := r.updateResources(context.Background(), "c1"); err != nil {
 		t.Fatal(err)
 	}
@@ -58,8 +58,18 @@ func TestCurrentContainerStartsWithoutUpdate(t *testing.T) {
 }
 
 func TestResourceUpdateRejectsAnotherContainer(t *testing.T) {
-	r, _ := fakeEngine(t, 1024, false)
+	r, _ := fakeEngine(t, 1024, false, false)
 	if err := r.updateResources(context.Background(), "c2"); err == nil {
 		t.Fatal("updated a container other than the one being started")
+	}
+}
+
+func TestResourceUpdateLeavesRunningContainerAlone(t *testing.T) {
+	r, calls := fakeEngine(t, 1024, true, false)
+	if err := r.updateResources(t.Context(), "c1"); err == nil {
+		t.Fatal("attempted to update a running container")
+	}
+	if log, err := os.ReadFile(calls); err != nil || strings.Contains(string(log), "update") {
+		t.Fatalf("engine calls: %s, %v", log, err)
 	}
 }
