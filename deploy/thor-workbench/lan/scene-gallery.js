@@ -3,6 +3,7 @@ function CageSceneGallery() {
   const h = B.createElement;
   const { theme, loading, saving, update, retry } = ur();
   const [selected, select] = B.useState(null);
+  const [character, setCharacter] = B.useState("");
   const [failed, setFailed] = B.useState(false);
   const dialog = B.useRef(null);
   const trigger = B.useRef(null);
@@ -17,16 +18,18 @@ function CageSceneGallery() {
     const card = panel.querySelector(".scene-choice[aria-pressed=true]");
     if (opening) card?.focus({ preventScroll: true });
     card?.scrollIntoView({ block: "nearest" });
-  }, [selected]);
+  }, [selected, character]);
 
   if (!active) return null;
   const companions = !!preview.companion;
-  const choices = scenes.filter(item => !!item.companion === companions);
+  const characters = [...new Set(scenes.map(item => item.companion).filter(Boolean))];
+  const choices = scenes.filter(item => character ? item.companion === character : !!item.companion === companions);
   const unchanged = preview.id === active.id;
   function close() {
     if (saving) return;
     dialog.current?.close();
     select(null);
+    setCharacter("");
     trigger.current?.focus({ preventScroll: true });
   }
   function move(event) {
@@ -56,9 +59,21 @@ function CageSceneGallery() {
     return h("button", {
       type: "button", "aria-pressed": isCompanion === companions,
       onClick() {
-        if (isCompanion !== companions) select(isCompanion === !!active.companion ? active.id : group[0].id);
+        if (isCompanion === companions) return;
+        setCharacter("");
+        select(isCompanion === !!active.companion ? active.id : group[0].id);
       },
     }, label, h("small", null, group.length));
+  }
+  function filterButton(name) {
+    return h("button", {
+      type: "button", key: name, "aria-pressed": name === character,
+      onClick() {
+        setCharacter(name);
+        if (!name || preview.companion === name) return;
+        select(active.companion === name ? active.id : scenes.find(item => item.companion === name).id);
+      },
+    }, name || "全部");
   }
   function surprise() {
     const others = choices.filter(item => item !== preview);
@@ -80,21 +95,24 @@ function CageSceneGallery() {
         h("div", { className: "scene-groups" }, group(false, "大小姐"), group(true, "AI 伙伴")),
         h("button", { type: "button", className: "scene-close", "aria-label": "关闭图览", onClick: close }, "×")),
       h("button", {
-        type: "button", className: "scene-hero", "data-scene": preview.id,
+        type: "button", key: preview.id, className: "scene-hero", "data-scene": preview.id,
         "aria-label": "与插画互动", onClick: cageSceneSpark,
-      }, h("span", { className: "scene-art", key: preview.id }),
+      }, h("span", { className: "scene-art" }),
         h("span", { className: "scene-invite", "aria-hidden": true }, "✦ 轻触插画"),
         h("span", { className: "scene-caption", "aria-live": "polite" },
           h("strong", null, preview.name), h("span", null, preview.description))),
-      h("div", { className: "scene-choices", "data-companions": companions, onKeyDown: move },
+      companions && h("div", { className: "scene-characters", role: "group", "aria-label": "按角色筛选" },
+        ["", ...characters].map(filterButton)),
+      h("div", { className: "scene-choices", "data-companions": companions, "data-filtered": !!character, onKeyDown: move },
         choices.map(item => h("button", {
           type: "button", key: item.id, className: "scene-choice", "data-scene": item.id,
           "aria-pressed": preview.id === item.id, "aria-current": active === item ? "true" : undefined,
           onClick: () => select(item.id),
-        }, h("span", { className: "scene-art" }), h("span", { className: "scene-label" }, item.name),
+        }, h("span", { className: "scene-art" }), h("span", { className: "scene-label" },
+          character ? item.name.slice(character.length).trim() : item.name),
           item === active && h("span", { className: "scene-tick", title: "当前主题", "aria-label": "当前主题" }, "✓")))),
       h("footer", null,
-        h("button", { type: "button", className: "scene-random", onClick: surprise },
+        h("button", { type: "button", className: "scene-random", disabled: choices.length < 2, onClick: surprise },
           h("svg", { width: 16, height: 16, viewBox: "0 0 24 24", fill: "none", stroke: "currentColor",
             strokeWidth: 1.8, strokeLinecap: "round", strokeLinejoin: "round", "aria-hidden": true },
             h("path", { d: "M3 6h2c6 0 7 12 13 12h3m-3-3 3 3-3 3M3 18h2c6 0 7-12 13-12h3m-3-3 3 3-3 3" })), "换一张"),

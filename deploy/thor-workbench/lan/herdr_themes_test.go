@@ -19,19 +19,29 @@ func TestHerdrPresetsAndArtwork(t *testing.T) {
 		}
 	}
 	wallpapers := map[string]string{
-		"herdr-blossom":  "herdr-blossom-v2",
-		"herdr-tide":     "herdr-tide-v2",
-		"herdr-maple":    "herdr-maple-v2",
-		"herdr-aria":     "herdr-aria-v2",
-		"herdr-snow":     "herdr-snow-v2",
-		"herdr-lotus":    "herdr-lotus-v2",
-		"herdr-sea":      "herdr-sea-v2",
-		"herdr-gpt":      "herdr-gpt-v2",
-		"herdr-grok":     "herdr-grok-v2",
-		"herdr-gemini":   "herdr-gemini-v2",
-		"herdr-deepseek": "herdr-deepseek-v2",
-		"herdr-qwen":     "herdr-qwen-v2",
-		"herdr-rain":     "herdr-rain-refined-v2", "herdr-rain-original": "herdr-rain", "herdr-amber": "herdr-amber",
+		"herdr-gpt-fern":        "herdr-gpt-fern-v2",
+		"herdr-grok-neon":       "herdr-grok-neon-v2",
+		"herdr-gemini-harp":     "herdr-gemini-harp-v2",
+		"herdr-deepseek-ice":    "herdr-deepseek-ice-v2",
+		"herdr-qwen-bamboo":     "herdr-qwen-bamboo-v2",
+		"herdr-gpt-rail":        "herdr-gpt-rail-v2",
+		"herdr-grok-eclipse":    "herdr-grok-eclipse-v2",
+		"herdr-gemini-carnival": "herdr-gemini-carnival-v2",
+		"herdr-deepseek-jelly":  "herdr-deepseek-jelly-v2",
+		"herdr-qwen-festival":   "herdr-qwen-festival-v2",
+		"herdr-blossom":         "herdr-blossom-v2",
+		"herdr-tide":            "herdr-tide-v2",
+		"herdr-maple":           "herdr-maple-v2",
+		"herdr-aria":            "herdr-aria-v2",
+		"herdr-snow":            "herdr-snow-v2",
+		"herdr-lotus":           "herdr-lotus-v2",
+		"herdr-sea":             "herdr-sea-v2",
+		"herdr-gpt":             "herdr-gpt-v2",
+		"herdr-grok":            "herdr-grok-v2",
+		"herdr-gemini":          "herdr-gemini-v2",
+		"herdr-deepseek":        "herdr-deepseek-v2",
+		"herdr-qwen":            "herdr-qwen-v2",
+		"herdr-rain":            "herdr-rain-refined-v2", "herdr-rain-original": "herdr-rain", "herdr-amber": "herdr-amber",
 		"herdr-window": "herdr-window-room-v2", "herdr-night": "herdr-night-room-v2",
 	}
 	if err := json.Unmarshal(herdrPresets, &presets); err != nil || len(presets) != len(wallpapers) {
@@ -138,8 +148,13 @@ func TestThemeIconsServedLocally(t *testing.T) {
 	h := testHandler(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		t.Fatalf("unexpected upstream request for %s", r.URL.Path)
 	}))
-	for _, name := range []string{"sakura", "beacon", "maple", "note", "snowflake", "firefly", "sail", "cube", "orbit", "twins", "whale", "lantern", "paper-swallow", "window", "moon", "letter", "book", "starlight", "claude", "codex"} {
-		r := httptest.NewRequest("GET", "https://"+testConfig.Listen+"/cage-lan/"+name+".svg", nil)
+	icons, err := workbenchIcons.ReadDir(".")
+	if err != nil || len(icons) == 0 {
+		t.Fatalf("missing workbench icons: %v", err)
+	}
+	for _, icon := range icons {
+		name := icon.Name()
+		r := httptest.NewRequest("GET", "https://"+testConfig.Listen+"/cage-lan/"+name, nil)
 		r.RemoteAddr = "192.168.50.25:50000"
 		w := httptest.NewRecorder()
 		h.ServeHTTP(w, r)

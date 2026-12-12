@@ -18,6 +18,16 @@ function cageThemeBrand(root, theme) {
     ["herdr-gemini", ["twins", "gemini-v2", [1144, 93, 530], [1240, 121, 340]]],
     ["herdr-deepseek", ["whale", "deepseek-v2", [1104, 22, 568], [1218, 55, 366]]],
     ["herdr-qwen", ["lantern", "qwen-v2", [1092, 0, 560], [1194, 35, 350]]],
+    ["herdr-gpt-fern", ["butterfly", "gpt-fern-v2", [1000, 0, 596], [1102, 33, 383]]],
+    ["herdr-grok-neon", ["bolt", "grok-neon-v2", [1084, 12, 590], [1185, 47, 389]]],
+    ["herdr-gemini-harp", ["lyre", "gemini-harp-v2", [1132, 0, 548], [1224, 31, 354]]],
+    ["herdr-deepseek-ice", ["aurora", "deepseek-ice-v2", [1070, 0, 590], [1188, 9, 358]]],
+    ["herdr-qwen-bamboo", ["bamboo", "qwen-bamboo-v2", [1080, 12, 580], [1190, 54, 370]]],
+    ["herdr-gpt-rail", ["teacup", "gpt-rail-v2", [1000, 0, 590], [1119, 30, 366]]],
+    ["herdr-grok-eclipse", ["eclipse", "grok-eclipse-v2", [1080, 0, 580], [1196, 25, 360]]],
+    ["herdr-gemini-carnival", ["firework", "gemini-carnival-v2", [1132, 70, 532], [1234, 65, 336]]],
+    ["herdr-deepseek-jelly", ["jellyfish", "deepseek-jelly-v2", [1090, 53, 566], [1194, 88, 345]]],
+    ["herdr-qwen-festival", ["rabbit", "qwen-festival-v2", [1070, 10, 594], [1182, 48, 373]]],
   ]);
   const [mark, source, banner, face] = scenes.get(theme.preset) || [];
   const href = mark ? "/cage-lan/" + mark + ".svg" : "/cage.png";

@@ -94,3 +94,15 @@ test("portraits follow display density and discard late results after a theme sw
   assert.equal(root["data-cage-portraits"], false);
   assert.equal(rescale, null);
 });
+
+test("each companion has three distinct scenes to browse", () => {
+  const groups = new Map();
+  for (const { id, companion, name } of presets) {
+    if (!companion) continue;
+    assert.ok(name.startsWith(companion + " "));
+    if (!groups.has(companion)) groups.set(companion, new Set());
+    groups.get(companion).add(id);
+  }
+  assert.deepEqual([...groups.keys()], ["GPT", "Grok", "Gemini", "DeepSeek", "千问"]);
+  for (const [name, scenes] of groups) assert.equal(scenes.size, 3, name);
+});

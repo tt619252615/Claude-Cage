@@ -178,6 +178,97 @@
   --scene-position: right 32%;
 }
 
+.scene-sheet [data-scene="herdr-gpt-fern"],
+:root[data-cage-preset="herdr-gpt-fern"] {
+  --cage-highlight: #b6e6a5;
+  --cage-gold: #ffdf8b;
+  --cage-base: #192d24;
+  --herdr-art: url("/cage-lan/herdr-gpt-fern-v2.webp");
+  --herdr-wash: 25 45 36;
+  --scene-position: right 25%;
+}
+.scene-sheet [data-scene="herdr-grok-neon"],
+:root[data-cage-preset="herdr-grok-neon"] {
+  --cage-highlight: #ff91bd;
+  --cage-gold: #7af4fb;
+  --cage-base: #211c33;
+  --herdr-art: url("/cage-lan/herdr-grok-neon-v2.webp");
+  --herdr-wash: 33 28 51;
+  --scene-position: right 25%;
+}
+.scene-sheet [data-scene="herdr-gemini-harp"],
+:root[data-cage-preset="herdr-gemini-harp"] {
+  --cage-highlight: #b7c6ff;
+  --cage-gold: #ffcfb3;
+  --cage-base: #242548;
+  --herdr-art: url("/cage-lan/herdr-gemini-harp-v2.webp");
+  --herdr-wash: 36 37 72;
+  --scene-position: right 25%;
+}
+.scene-sheet [data-scene="herdr-deepseek-ice"],
+:root[data-cage-preset="herdr-deepseek-ice"] {
+  --cage-highlight: #7be6d1;
+  --cage-gold: #c9efff;
+  --cage-base: #102b34;
+  --herdr-art: url("/cage-lan/herdr-deepseek-ice-v2.webp");
+  --herdr-wash: 16 43 52;
+  --scene-position: right 25%;
+}
+.scene-sheet [data-scene="herdr-qwen-bamboo"],
+:root[data-cage-preset="herdr-qwen-bamboo"] {
+  --cage-highlight: #a3dfc6;
+  --cage-gold: #f5d49a;
+  --cage-base: #1c2e2b;
+  --herdr-art: url("/cage-lan/herdr-qwen-bamboo-v2.webp");
+  --herdr-wash: 28 46 43;
+  --scene-position: right 25%;
+}
+.scene-sheet [data-scene="herdr-gpt-rail"],
+:root[data-cage-preset="herdr-gpt-rail"] {
+  --cage-highlight: #efbc87;
+  --cage-gold: #ffe1a3;
+  --cage-base: #32251e;
+  --herdr-art: url("/cage-lan/herdr-gpt-rail-v2.webp");
+  --herdr-wash: 50 37 30;
+  --scene-position: right 25%;
+}
+.scene-sheet [data-scene="herdr-grok-eclipse"],
+:root[data-cage-preset="herdr-grok-eclipse"] {
+  --cage-highlight: #ff987b;
+  --cage-gold: #ffca78;
+  --cage-base: #2d1d21;
+  --herdr-art: url("/cage-lan/herdr-grok-eclipse-v2.webp");
+  --herdr-wash: 45 29 33;
+  --scene-position: right 25%;
+}
+.scene-sheet [data-scene="herdr-gemini-carnival"],
+:root[data-cage-preset="herdr-gemini-carnival"] {
+  --cage-highlight: #fba3d6;
+  --cage-gold: #ffda91;
+  --cage-base: #321c37;
+  --herdr-art: url("/cage-lan/herdr-gemini-carnival-v2.webp");
+  --herdr-wash: 50 28 55;
+  --scene-position: right 25%;
+}
+.scene-sheet [data-scene="herdr-deepseek-jelly"],
+:root[data-cage-preset="herdr-deepseek-jelly"] {
+  --cage-highlight: #aca9ff;
+  --cage-gold: #ffb8ea;
+  --cage-base: #171c42;
+  --herdr-art: url("/cage-lan/herdr-deepseek-jelly-v2.webp");
+  --herdr-wash: 23 28 66;
+  --scene-position: right 25%;
+}
+.scene-sheet [data-scene="herdr-qwen-festival"],
+:root[data-cage-preset="herdr-qwen-festival"] {
+  --cage-highlight: #ffa49c;
+  --cage-gold: #ffe095;
+  --cage-base: #311922;
+  --herdr-art: url("/cage-lan/herdr-qwen-festival-v2.webp");
+  --herdr-wash: 49 25 34;
+  --scene-position: right 25%;
+}
+
 :root[data-cage-preset^="herdr-"] .terminal-host[data-cage-herdr] {
   --herdr-glaze: linear-gradient(90deg,
     rgb(var(--herdr-wash) / .99) 0%, rgb(var(--herdr-wash) / .92) 32%,
@@ -236,7 +327,10 @@
   }
 }
 
-:root[data-cage-preset="herdr-tide"] .terminal-host[data-cage-herdr] {
+:root:is([data-cage-preset="herdr-tide"], [data-cage-preset="herdr-gemini-harp"],
+         [data-cage-preset="herdr-gpt-fern"], [data-cage-preset="herdr-gpt-rail"],
+         [data-cage-preset="herdr-gemini-carnival"], [data-cage-preset="herdr-qwen-festival"])
+  .terminal-host[data-cage-herdr] {
   --herdr-glaze: linear-gradient(90deg,
     rgb(var(--herdr-wash) / .99), rgb(var(--herdr-wash) / .9) 38%,
     rgb(var(--herdr-wash) / .68) 66%, rgb(var(--herdr-wash) / .58));
