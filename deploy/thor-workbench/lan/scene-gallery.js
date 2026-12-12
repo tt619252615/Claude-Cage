@@ -14,6 +14,7 @@ function CageSceneGallery() {
   const [failed, setFailed] = B.useState(false);
   const dialog = B.useRef(null);
   const trigger = B.useRef(null);
+  const hero = B.useRef(null);
   const scenes = Vn.filter(item => item.id.startsWith("herdr-"));
   const active = scenes.find(item => item.id === theme.preset);
   const preview = scenes.find(item => item.id === selected) || active;
@@ -32,12 +33,20 @@ function CageSceneGallery() {
     return () => sizes.disconnect();
   }, [selected, character, draft?.enabled]);
 
+  const options = draft || rotation?.config;
+  B.useLayoutEffect(() => {
+    if (!hero.current || !selected) return;
+    const live = cageLivePortrait(hero.current, selected, options?.motion);
+    return () => live?.dispose();
+  }, [selected, options?.motion]);
+
   if (!active) return null;
   const companions = !!preview.companion;
+  const invite = options?.motion === "off" ? "静态预览" :
+    cagePortraitPoses[preview.id] ? "分层动态 / 移动鼠标" : preview.artStyle || "轻触插画";
   const characters = [...new Set(scenes.map(item => item.companion).filter(Boolean))];
   const choices = scenes.filter(item => character ? item.companion === character : !!item.companion === companions);
   const unchanged = preview.id === active.id;
-  const options = draft || rotation?.config;
   const changed = draft && JSON.stringify(draft) !== JSON.stringify(rotation.config);
   const skipped = options?.skipped || [];
   const skipPreview = skipped.includes(preview.id);
@@ -134,12 +143,12 @@ function CageSceneGallery() {
         h("div", { className: "scene-groups" }, group(false, "大小姐"), group(true, "AI 伙伴")),
         h("button", { type: "button", className: "scene-close", "aria-label": "关闭图览", onClick: close }, "×")),
       h("button", {
-        type: "button", key: preview.id, className: "scene-hero", "data-scene": preview.id,
+        type: "button", key: preview.id, ref: hero, className: "scene-hero", "data-scene": preview.id,
         "data-motion": options?.motion,
         "aria-label": "与插画互动", onClick: cageSceneSpark,
       }, h("span", { className: "scene-art" }),
         h(CageAirPreview, { id: preview.id, intensity: options?.motion }),
-        h("span", { className: "scene-invite", "aria-hidden": true }, "✦ " + (preview.artStyle || "轻触插画")),
+        h("span", { className: "scene-invite", "aria-hidden": true }, "✦ " + invite),
         h("span", { className: "scene-caption", "aria-live": "polite" },
           h("strong", null, preview.name), h("span", null, preview.description))),
       companions && h("div", { className: "scene-characters", role: "group", "aria-label": "按角色筛选" },
@@ -153,6 +162,7 @@ function CageSceneGallery() {
           src: "/cage-lan/thumb-" + item.id + "-v" + (item.revision || 2) + ".webp" }) : h("span", { className: "scene-art" }),
           h("span", { className: "scene-label" },
           character ? item.name.slice(character.length).trim() : item.name),
+          cagePortraitPoses[item.id] && h("span", { className: "scene-live-tag" }, "动态"),
           skipped.includes(item.id) && h("span", { className: "scene-skipped", title: "已跳过轮换" }, "跳过"),
           item === active && h("span", { className: "scene-tick", title: "当前主题", "aria-label": "当前主题" }, "✓")))),
       options && h("div", { className: "scene-settings" },
@@ -186,6 +196,7 @@ function cageSceneSpark(event) {
   if (!document.documentElement.dataset.cagePreset?.startsWith("herdr-") ||
       event.target.closest(".welcome-content") || document.documentElement.dataset.reducedMotion === "true" ||
       matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+  host.dispatchEvent(new Event("cage-portrait-greet"));
   const box = host.getBoundingClientRect();
   const x = event.detail ? event.clientX - box.left : box.width * .76;
   const y = event.detail ? event.clientY - box.top : box.height * .4;

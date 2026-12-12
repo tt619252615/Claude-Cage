@@ -353,17 +353,18 @@
   --herdr-glaze: linear-gradient(90deg, rgb(var(--herdr-wash) / .96), rgb(var(--herdr-wash) / .90) 33%,
     rgb(var(--herdr-wash) / .58) 53%, rgb(var(--herdr-wash) / .12) 79%, rgb(var(--herdr-wash) / .12));
   --herdr-foot: linear-gradient(0deg, rgb(18 30 33 / .83), rgb(18 30 33 / .35) 4%, transparent 12%);
-  background-image: var(--herdr-foot), var(--herdr-eye-frame, none), var(--herdr-figure), var(--herdr-glaze), var(--herdr-art);
-  background-size: 100% 100%, var(--herdr-eye-size, 0px 0px), var(--herdr-figure-width, 0px) auto, cover, cover;
-  background-position: center, right var(--herdr-eye-right, 0px) bottom var(--herdr-eye-bottom, 0px),
-    right var(--herdr-figure-right, 0px) bottom 0px, center, right center;
+  background-image: var(--herdr-foot), var(--herdr-figure), var(--herdr-glaze), var(--herdr-art);
+  background-size: 100% 100%, var(--herdr-figure-width, 0px) auto, cover, cover;
+  background-position: center, right var(--herdr-figure-right, 0px) bottom 0px, center, right center;
 }
 :root[data-cage-preset="herdr-night"] .terminal-host[data-cage-herdr] {
   --herdr-glaze: linear-gradient(90deg, rgb(var(--herdr-wash) / .96), rgb(var(--herdr-wash) / .9) 34%,
     rgb(var(--herdr-wash) / .60) 54%, rgb(var(--herdr-wash) / .1) 80%, rgb(var(--herdr-wash) / .12));
 }
-:root:is([data-cage-preset="herdr-window"], [data-cage-preset="herdr-night"]) .terminal-host[data-cage-herdr][data-herdr-blink] {
-  --herdr-eye-frame: var(--herdr-lids);
+:root:is([data-cage-preset="herdr-window"], [data-cage-preset="herdr-night"]) .terminal-host[data-cage-herdr][data-live-portrait] {
+  background-image: var(--herdr-glaze), var(--herdr-art);
+  background-size: cover;
+  background-position: right center;
 }
 :root[data-cage-preset^="herdr-"]
   .terminal-host[data-cage-herdr] .xterm-rows > div:has(~ [data-herdr-composer-rule] ~ [data-herdr-composer-rule])
@@ -1118,5 +1119,75 @@
       linear-gradient(90deg, var(--cage-rail) 5%, transparent 76%),
       var(--herdr-art) right -10px top -88px / 460px auto no-repeat;
     border-radius: 9px;
+  }
+}
+
+/* Separate the articulated portrait from scrollable content and the xterm grid. */
+.portrait-frame {
+  position: absolute; inset: 0; overflow: clip; pointer-events: none;
+  user-select: none; contain: strict;
+}
+.terminal-host > .portrait-frame::after {
+  content: ""; position: absolute; inset: 0; background: var(--herdr-foot);
+}
+.live-portrait {
+  position: absolute; bottom: 0; right: var(--herdr-figure-right);
+  width: var(--herdr-figure-width); aspect-ratio: 3 / 4;
+  --lift: -.54%; --incline: .22deg; --swing: 5deg;
+}
+.live-portrait[data-level=full] { --lift: -.9%; --incline: .39deg; --swing: 9deg; }
+.live-portrait :is(.portrait-breath, .portrait-neck, .portrait-head, .portrait-torso, .portrait-face) {
+  position: absolute; inset: 0;
+}
+.live-portrait {
+  .portrait-breath { transform-origin: 50% 96%; animation: portrait-breathe 5.3s ease-in-out infinite; }
+  .portrait-neck { transform-origin: 54% 36%; transition: transform .52s ease-out; }
+  .portrait-head { transform-origin: 54% 36%; animation: portrait-nod 5.3s -.32s ease-in-out infinite; }
+  .portrait-torso, .portrait-face { background: var(--herdr-figure) center / 100% 100% no-repeat; }
+  /* Follow the neck, then the ribbon. The overlap stays inside the collar. */
+  .portrait-face { clip-path: polygon(0 0,100% 0,100% 33%,62% 33%,59% 36%,45% 34%,28% 35%,26% 24%,0 21%); }
+  .portrait-torso { clip-path: polygon(0 20%,27% 23%,29% 34%,45% 33%,59% 35%,62% 32%,100% 32%,100% 100%,0 100%); }
+  .portrait-lock {
+    position: absolute; width: 24%; aspect-ratio: 2 / 3; left: 19%; top: 14%;
+    background: url("/cage-lan/herdr-copper-curl-v2.webp") center / contain no-repeat;
+    transform-origin: 49% 5%; --angle: 11deg; animation: portrait-sway 4.6s -.8s ease-in-out infinite;
+  }
+  .portrait-lock-far { left: 56%; top: 12%; width: 26%; --angle: -23deg;
+    animation-duration: 6.4s; animation-delay: -2.2s; }
+  canvas { position: absolute; left: 34.9908%; top: 17.2652%; width: 22.0994%; height: 11.0497%; }
+  .portrait-lids { position: absolute; left: 22.0994%; width: 50.6446%; height: 22.7901%;
+    background: var(--herdr-lids) center / 100% 100% no-repeat; visibility: hidden; }
+  &[data-blink] .portrait-lids { visibility: visible; }
+  &[data-blink] canvas { visibility: hidden; }
+  &[data-paused] * { animation-play-state: paused; transition: none; }
+}
+.live-portrait[data-pose=herdr-night] {
+  .portrait-face { clip-path: polygon(0 0,100% 0,100% 38%,60% 37%,43% 37%,27% 34%,26% 42%,0 42%); }
+  .portrait-torso { clip-path: polygon(0 41%,25% 41%,26% 33%,43% 36%,60% 36%,100% 37%,100% 100%,0 100%); }
+  .portrait-lock { left: 17%; top: 10%; width: 20%; --angle: 12deg; }
+  .portrait-lock-far { left: 56%; top: 18%; width: 30%; --angle: -29deg; }
+}
+@keyframes portrait-breathe {
+  0%,100% { transform: translateY(1.1%); }
+  43% { transform: translateY(calc(1.1% + var(--lift))) rotate(var(--incline)); }
+}
+@keyframes portrait-nod {
+  0%,100% { transform: rotate(var(--incline)); }
+  48% { transform: rotate(calc(-2 * var(--incline))); }
+}
+@keyframes portrait-sway {
+  0%,100% { transform: rotate(calc(var(--angle) - var(--swing))); }
+  53% { transform: rotate(calc(var(--angle) + var(--swing))); }
+}
+:root[data-cage-preset^="herdr-"] .workbench-main .welcome[data-live-portrait] {
+  position: relative;
+  --herdr-figure-width: min(45%, 62vh);
+  --herdr-figure-right: 3%;
+  background-image: linear-gradient(90deg, var(--cage-chrome), rgb(var(--herdr-wash) / .6) 52%, transparent 85%),
+    none, var(--herdr-art);
+  .welcome-content { position: relative; }
+  @media (max-width: 1120px) {
+    .portrait-frame { opacity: .19; }
+    background-image: linear-gradient(rgb(var(--herdr-wash) / .84), rgb(var(--herdr-wash) / .94)), none, var(--herdr-art);
   }
 }

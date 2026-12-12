@@ -2,10 +2,10 @@ function cageHerdrArtwork(host, socket) {
   host.cageHerdrArtwork?.();
   const root = document.documentElement;
   const reduced = matchMedia("(prefers-reduced-motion: reduce)");
-  const sizes = new ResizeObserver(() => { size(); rest(); });
+  const sizes = new ResizeObserver(size);
   const changes = new MutationObserver(sync);
   let air, resume;
-  let mode, resolution, eyelids, nextBlink, openEyes, index = 0;
+  let mode, resolution, portrait, level;
 
   function size() {
     if (!mode) return;
@@ -18,18 +18,8 @@ function cageHerdrArtwork(host, socket) {
     }
     const figure = Math.floor(Math.min(w * (w < 760 ? .56 : .39), h * .93 * .75, 1086 / d) * d) / d;
     const right = Math.round((w < 760 ? 0 : .034) * w * d) / d;
-    const scale = figure / 1086;
-    const eyeTop = mode === "herdr-window" ? 180 : 210;
-    // Round the two eyelid edges independently, as the reviewed image element does.
-    const pixel = value => Math.round(value * d) / d;
-    const x = w - right - figure + 240 * scale;
-    const y = h - (1448 - eyeTop) * scale;
-    const eyeRight = pixel(x + 550 * scale), eyeBottom = pixel(y + 330 * scale);
     host.style.setProperty("--herdr-figure-width", figure + "px");
     host.style.setProperty("--herdr-figure-right", right + "px");
-    host.style.setProperty("--herdr-eye-size", (eyeRight - pixel(x)) + "px " + (eyeBottom - pixel(y)) + "px");
-    host.style.setProperty("--herdr-eye-right", (w - eyeRight) + "px");
-    host.style.setProperty("--herdr-eye-bottom", (h - eyeBottom) + "px");
   }
   function watchDensity() {
     resolution?.removeEventListener("change", watchDensity);
@@ -37,23 +27,8 @@ function cageHerdrArtwork(host, socket) {
     resolution.addEventListener("change", watchDensity);
     size();
   }
-  function rest() {
-    clearTimeout(nextBlink);
-    clearTimeout(openEyes);
-    host.removeAttribute("data-herdr-blink");
-    const reduce = root.dataset.sceneMotion === "off" || root.dataset.reducedMotion === "true" || reduced.matches;
-    if (!eyelids || document.hidden || reduce || !host.clientWidth || !host.clientHeight) return;
-    nextBlink = setTimeout(() => {
-      if (eyelids.complete && eyelids.naturalWidth && host.getClientRects().length) {
-        host.setAttribute("data-herdr-blink", "");
-        openEyes = setTimeout(rest, 140);
-      } else {
-        rest();
-      }
-    }, [5800, 7600, 9100, 6400][index++ % 4]);
-  }
   function quiet() {
-    rest();
+    portrait?.pause();
     if (!air) return;
     air.hidden = true;
     clearTimeout(resume);
@@ -71,21 +46,19 @@ function cageHerdrArtwork(host, socket) {
     }
     const active = host.hasAttribute("data-cage-herdr") &&
       ["herdr-rain", "herdr-window", "herdr-night"].includes(preset) ? preset : "";
+    if (active === mode && level === root.dataset.sceneMotion) return;
+    level = root.dataset.sceneMotion;
     if (active !== mode) {
       mode = active;
-      eyelids = undefined;
       sizes.disconnect();
       host.removeAttribute("data-herdr-large");
       if (mode) {
         sizes.observe(host);
         size();
       }
-      if (mode === "herdr-window" || mode === "herdr-night") {
-        eyelids = new Image();
-        eyelids.src = "/cage-lan/" + mode + "-lids-v2.webp";
-      }
     }
-    rest();
+    portrait?.dispose();
+    if (typeof cageLivePortrait === "function") portrait = cageLivePortrait(host, mode, level);
   }
   function dispose() {
     if (host.cageHerdrArtwork !== dispose) return;
@@ -99,9 +72,7 @@ function cageHerdrArtwork(host, socket) {
     document.removeEventListener("visibilitychange", sync);
     for (const name of ["keydown", "input", "compositionstart"]) host.removeEventListener(name, quiet, true);
     socket.removeEventListener("close", dispose);
-    clearTimeout(nextBlink);
-    clearTimeout(openEyes);
-    host.removeAttribute("data-herdr-blink");
+    portrait?.dispose();
     host.removeAttribute("data-herdr-large");
   }
   host.cageHerdrArtwork = dispose;

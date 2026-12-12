@@ -356,3 +356,16 @@
     .scene-choices { min-height: 108px; }
   }
 }
+
+.scene-sheet {
+  .scene-live-tag {
+    position: absolute; left: 6px; bottom: 34px; padding: 2px 7px; font-size: .76rem;
+    color: var(--cage-gold); border-radius: 5px; background: #0c101bd9;
+  }
+  .scene-hero[data-live-portrait] {
+    .scene-art { background-image: linear-gradient(90deg, var(--cage-base) 22%, transparent 73%), none, var(--herdr-art); }
+    .live-portrait { top: 2%; bottom: auto; right: 6%; height: 136%; width: auto; }
+    .scene-caption { position: relative; }
+    @media (max-width: 540px) { .live-portrait { right: 0; } }
+  }
+}

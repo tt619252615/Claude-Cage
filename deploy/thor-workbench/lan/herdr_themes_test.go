@@ -73,7 +73,7 @@ func TestHerdrPresetsAndArtwork(t *testing.T) {
 		}
 	}
 	names, err := herdrImages.ReadDir(".")
-	if err != nil || len(names) != originalCount+5 {
+	if err != nil || len(names) != originalCount+6 {
 		t.Fatalf("missing embedded artwork files: %v", err)
 	}
 	for _, name := range names {
@@ -218,7 +218,7 @@ func TestSceneGalleryPatchIsAtomic(t *testing.T) {
 	}
 	raw := strings.Join(anchors, "\n")
 	got := string(patchSceneGallery([]byte(raw)))
-	for _, hook := range []string{"function CageSceneGallery(", "(0,V.jsx)(CageSceneGallery,{}),", "onClick:cageSceneSpark,"} {
+	for _, hook := range []string{"function CageSceneGallery(", "(0,V.jsx)(CageSceneGallery,{}),", "onClick:cageSceneSpark,", "ref:cageWelcomePortrait,", "function cageLivePortrait("} {
 		if strings.Count(got, hook) != 1 {
 			t.Errorf("expected one gallery hook %q", hook)
 		}
