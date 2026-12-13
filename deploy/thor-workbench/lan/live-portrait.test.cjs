@@ -77,6 +77,75 @@ test("gaze is centered at rest, bounded and scaled for every face angle", () => 
   }
 });
 
+test("eyelids follow local lighting without carrying hair or iris pixels onto skin", () => {
+  const rgba = new Uint8ClampedArray(96 * 96 * 4);
+  const offset = (x, y) => 4 * (96 * y + x);
+  for (let y = 0; y < 96; y++) {
+    for (let x = 0; x < 96; x++) {
+      const eye = y >= 30 && y < 62;
+      rgba.set(eye || x === 48 ? [20, 15, 36, 255] : [165 + x, 115 + y, 128, 255], offset(x, y));
+    }
+  }
+  const ink = context.cageShadeLid(rgba, "#daa080", false);
+  assert.equal(ink, "rgb(25 17 34)");
+  assert.ok(rgba[offset(30, 48)] < rgba[offset(66, 48)] - 15);
+  assert.ok(rgba[offset(48, 35) + 1] < rgba[offset(48, 60) + 1]);
+  assert.ok(rgba[offset(48, 48)] > 200);
+  assert.equal(rgba[offset(48, 48) + 3], 255);
+  assert.equal(rgba[offset(48, 6) + 3], 0);
+  assert.equal(rgba[offset(90, 48) + 3], 0);
+  assert.ok(rgba[offset(84, 48) + 3] > 0 && rgba[offset(84, 48) + 3] < 255);
+});
+
+test("a blink keeps the cheek clear and respects dark hair at the temple", () => {
+  const pixel = (x, y) => 4 * (96 * y + x);
+  const tile = new Uint8ClampedArray(96 * 96 * 4);
+  for (let y = 0; y < 96; y++) {
+    for (let x = 0; x < 96; x++) {
+      tile.set(x < 16 ? [30, 14, 20, 255] : [220, 160, 128, 255], pixel(x, y));
+    }
+  }
+  context.cageShadeLid(tile, "#dca080", false);
+  const opacity = (x, y) => tile[pixel(x, y) + 3];
+  assert.ok(opacity(14, 47) < 65);
+  assert.equal(opacity(48, 47), 255);
+  assert.equal(opacity(48, 75), 0);
+  assert.equal(opacity(22, 22), 0);
+  assert.equal(opacity(18, 70), 0);
+});
+
+test("upper lid follows the painted lash height and ignores isolated dark strands", () => {
+  const tile = new Uint8ClampedArray(96 * 96 * 4);
+  const height = row => {
+    tile.fill(255);
+    for (let x = 30; x <= 65; x++) {
+      tile.set([36, 27, 40, 255], (row * 96 + x) * 4);
+    }
+    for (let y = 20; y < 60; y++) tile.set([0, 0, 0, 255], (y * 96 + 44) * 4);
+    return context.cageLashHeight(tile);
+  };
+  assert.equal(height(34), -40);
+  assert.equal(height(38), -24);
+  assert.equal(height(30), -56);
+  assert.equal(height(44), -21);
+});
+
+test("the whole lid layer fades once, including the shared two-eye canvas", () => {
+  const calls = [];
+  const ctx = {
+    canvas: { width: 740, height: 480 },
+    save() { calls.push("save"); },
+    resetTransform() { calls.push("reset"); },
+    fillRect(...args) { calls.push([this.globalCompositeOperation, this.globalAlpha, ...args]); },
+    restore() { calls.push("restore"); },
+  };
+  context.cageFadeLids(ctx, .07);
+  assert.deepEqual(calls, ["save", "reset", ["destination-in", .5, 0, 0, 740, 480], "restore"]);
+  calls.length = 0;
+  for (const value of [.14, .5, 1]) context.cageFadeLids(ctx, value);
+  assert.equal(calls.length, 0);
+});
+
 test("eyelids close smoothly, briefly meet and open more slowly", () => {
   const progress = context.cageBlinkProgress;
   assert.equal(progress(-1), 0);

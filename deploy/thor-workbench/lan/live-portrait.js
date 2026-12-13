@@ -3,6 +3,12 @@
 const cagePortraitPoses = {
   "herdr-window": {
     eyeY: 318, tilt: -.32, lidTop: 180,
+    // Local heights at the outer corner, curve control and inner corner.
+    // The open curve traces the lower rim, the shut one the painted lash.
+    curves: [
+      { open: [-5, 40, -5], shut: [-4, 8, -10] },
+      { open: [-18, 37, -4], shut: [-5, 20, -4] },
+    ],
     lids: [[425, 344, -.25, "#f8b89b"], [557, 297, -.33, "#ffc2a9"]],
     eyes: [
       ["M400 343 Q414 326 458 332 Q446 350 420 356 Q407 357 400 343Z", 423, 346, 16],
@@ -11,6 +17,10 @@ const cagePortraitPoses = {
   },
   "herdr-night": {
     eyeY: 353, tilt: -.37, lidTop: 210,
+    curves: [
+      { open: [7, 62, 7], shut: [12, 32, 5] },
+      { open: [-9, 46, 13], shut: [8, 49, 10] },
+    ],
     lids: [[433, 374, -.22, "#ed9975"], [556, 323, -.42, "#ffb099"]],
     eyes: [
       ["M404 385 Q423 371 457 374 L463 380 Q446 395 425 396 Q413 395 404 385Z", 437, 377, 20],
@@ -23,7 +33,7 @@ const cagePortraitPoses = {
       ["M396 390 Q422 367 450 377 L458 385 Q417 413 396 390Z", 435, 382, 21],
       ["M525 348 Q549 306 600 305 Q599 326 574 334 L531 350Z", 567, 321, 22],
     ],
-    lids: [[421, 386, -.24, "#f4b59a"], [567, 322, -.46, "#ffc2a8"]],
+    lids: [[421, 386, -.24, "#f4b59a", "M-76 -72Q-72 -5 -30 80H96V-80Z"], [567, 322, -.46, "#ffc2a8"]],
   },
   "herdr-zeppelin": {
     eyeY: 301, tilt: -.25,
@@ -85,62 +95,230 @@ function cageBlinkProgress(ms) {
   return (1 - t) ** 2 * (1 + 2 * t);
 }
 
+// Sample both sides of the lash line once, in the same coordinates as the lid.
+// Hair, brows and specular highlights should not tint the whole eyelid.
+function cageLidTexture(image, skin, x, y, angle, sx, sy, width, height, profile = false) {
+  const tile = document.createElement("canvas");
+  tile.width = tile.height = 96;
+  const ctx = tile.getContext("2d", { willReadFrequently: true });
+  if (!ctx) return;
+  ctx.translate(48, 48);
+  ctx.scale(.5 / sx, .5 / sy);
+  ctx.rotate(-angle);
+  ctx.drawImage(image, -x, -y, width, height);
+  let pixels;
+  try {
+    pixels = ctx.getImageData(0, 0, 96, 96);
+  } catch (error) {
+    if (error.name === "SecurityError") return;
+    throw error;
+  }
+  const top = cageLashHeight(pixels.data);
+  const ink = cageShadeLid(pixels.data, skin, profile);
+  ctx.putImageData(pixels, 0, 0);
+  return { tile, ink, top };
+}
+
+// Estimate the upper lash from the darkest row in each central column.
+// A median keeps stray strands, highlights and the pupil from moving the lid.
+function cageLashHeight(rgba) {
+  const rows = [];
+  for (let x = 32; x <= 60; x += 2) {
+    let best = Infinity, row;
+    for (let y = 29; y <= 44; y++) {
+      const i = (y * 96 + x) * 4;
+      if (rgba[i + 3] < 250) continue;
+      const score = rgba[i] + 2 * rgba[i + 1] + rgba[i + 2] + (y - 37) ** 2;
+      if (score < best) {
+        best = score;
+        row = y;
+      }
+    }
+    if (row !== undefined) rows.push(row);
+  }
+  rows.sort((a, b) => a - b);
+  const center = rows[Math.floor(rows.length / 2)] ?? 37;
+  // The quadratic midpoint travels half the control distance. The source
+  // tile is half scale, and the lash has about four pixels of thickness.
+  return Math.max(-56, Math.min(-21, 4 * (center + 4 - 48)));
+}
+
+function cageShadeLid(rgba, skin, profile) {
+  const base = skin.slice(1).match(/../g).map(hex => parseInt(hex, 16));
+  function sample(cx, cy) {
+    const sum = base.map(c => c * 12);
+    let weight = 12;
+    for (let row = cy - 6; row <= cy + 6; row++) {
+      for (let col = cx - 6; col <= cx + 6; col++) {
+        const i = (row * 96 + col) * 4;
+        if (rgba[i + 3] < 250) continue;
+        const diff = (rgba[i] - base[0]) ** 2 + (rgba[i + 1] - base[1]) ** 2 + (rgba[i + 2] - base[2]) ** 2;
+        const w = Math.max(0, 1 - diff / 7000) ** 2;
+        for (let k = 0; k < 3; k++) sum[k] += w * rgba[i + k];
+        weight += w;
+      }
+    }
+    return sum.map(c => c / weight);
+  }
+  const top = [], bottom = [];
+  for (let i = 0; i <= 6; i++) {
+    const col = 12 + i * 12;
+    const arch = Math.round((i - 3) ** 2 * 1.25);
+    top.push(sample(col, 21 + arch));
+    bottom.push(sample(col, 70 - arch));
+  }
+  // Use the darker part of the upper lashes, excluding isolated black pixels.
+  const lashes = [];
+  for (let row = 25; row < 42; row++) {
+    for (let col = 21; col < 66; col += 2) {
+      const i = (row * 96 + col) * 4;
+      if (rgba[i + 3] > 245) lashes.push(i);
+    }
+  }
+  const light = i => rgba[i] + 2 * rgba[i + 1] + rgba[i + 2];
+  lashes.sort((a, b) => light(a) - light(b));
+  const dark = lashes[Math.floor(lashes.length * .09)];
+  const ink = [39, 21, 27].map((c, k) => dark === undefined ? c :
+    Math.round(c * .25 + Math.min(c + 55, rgba[dark + k]) * .75));
+
+  // Protect the hair and the silhouette. A dark stroke that continues past
+  // the lash line is usually part of the painting, not part of the eye.
+  function smooth(t) {
+    t = Math.max(0, Math.min(1, t));
+    return t * t * (3 - 2 * t);
+  }
+  const luma = base[0] + 2 * base[1] + base[2];
+  function shadow(x, y) {
+    const i = 4 * (y * 96 + x);
+    return smooth((luma - rgba[i] - 2 * rgba[i + 1] - rgba[i + 2] - 95) / 200);
+  }
+  for (let col = 0; col < 96; col++) {
+    const u = Math.min(6, Math.max(0, (col - 12) / 12));
+    const j = Math.min(5, Math.floor(u)), f = u - j;
+    const x = (col - 46) / 40;
+    const arch = Math.max(0, 1 - x * x);
+    const upper = profile ? 19 + 16 * x * x : 37 - 14 * arch;
+    const lower = profile ? 76 - 11 * x * x : 60 + 11 * arch;
+    const side = smooth((41 - Math.abs(col - 46)) / 7);
+    const corner = smooth((Math.abs(x) - .53) / .38);
+    const nearHair = row => (shadow(col, row) + shadow(col, row - 2) + shadow(col, row + 2)) / 3;
+    const upperShadow = nearHair(Math.round(upper - 3));
+    const lowerShadow = nearHair(Math.round(lower + 3));
+    for (let row = 0; row < 96; row++) {
+      const i = 4 * (row * 96 + col);
+      const margin = Math.min(row - upper, lower - row);
+      const coverage = side * smooth((margin + 3) / 8);
+      if (!coverage) {
+        rgba[i + 3] = 0;
+        continue;
+      }
+      const v = smooth((row - upper) / (lower - upper));
+      const edge = smooth((8 - margin) / 9);
+      const shade = upperShadow * (1 - v) + lowerShadow * v;
+      const hair = Math.min(upperShadow, lowerShadow);
+      const protect = Math.max(.8 * corner * shade, .55 * edge * shade, hair * corner);
+      const depth = (1 - v) * arch * .035;
+      for (let k = 0; k < 3; k++) {
+        const a = top[j][k] * (1 - f) + top[j + 1][k] * f;
+        const b = bottom[j][k] * (1 - f) + bottom[j + 1][k] * f;
+        rgba[i + k] = (a * (1 - v) + b * v) * (1 - depth);
+      }
+      rgba[i + 3] *= coverage * (1 - protect);
+    }
+  }
+  return "rgb(" + ink.join(" ") + ")";
+}
+
+// Both eyes can share a canvas. Apply the fade once after all the ink and
+// skin are in place, otherwise the skin bleaches the original lashes.
+function cageFadeLids(ctx, closed) {
+  if (closed >= .14) return;
+  const t = closed / .14;
+  ctx.save();
+  ctx.resetTransform();
+  ctx.globalCompositeOperation = "destination-in";
+  ctx.globalAlpha = t * t * (3 - 2 * t);
+  ctx.fillStyle = "#000";
+  ctx.fillRect(0, 0, ctx.canvas.width, ctx.canvas.height);
+  ctx.restore();
+}
+
 // Draw around the shrinking aperture. The iris and its reflection stay underneath.
-function cageDrawLid(ctx, skin, closed, profile = false) {
-  const top = -62 + 90 * closed;
-  const bottom = 47 - 19 * closed;
-  const edge = "M-57 -3 Q-12 " + top + " 53 4";
+function cageDrawLid(ctx, skin, closed, profile, texture, curves) {
+  const opening = Math.max(0, 1 - closed / .65);
+  // Meet the hand-painted lashes before blending to the closed artwork.
+  const [outerY, controlY, innerY] = curves?.shut || [-3, 28, 4];
+  const [outerStart, lowerStart, innerStart] = curves?.open || (profile ? [28, 52, 46] : [-3, 42, 4]);
+  const mix = (from, to) => from + (to - from) * closed;
+  const top = mix(profile ? -76 : texture?.top ?? -32, controlY);
+  const bottom = mix(lowerStart, controlY);
+  const outer = mix(outerStart, outerY);
+  const inner = mix(innerStart, innerY);
+  const start = "M-57 " + outer;
+  const end = " 53 " + inner;
+  const edge = start + " Q-12 " + top + end;
+  const rim = " Q-12 " + bottom + " -57 " + outer + "Z";
   ctx.save();
-  ctx.globalAlpha = Math.min(1, closed * 2.7);
   ctx.save();
-  ctx.clip(new Path2D("M-96 -96H96V96H-96Z " + edge + " Q-12 " + bottom + " -57 -3Z"), "evenodd");
-  // A side view exposes a taller band of lower lashes.
-  ctx.scale(1, profile ? .90 : .70);
-  const tint = ctx.createRadialGradient(0, 0, 37, 0, 0, 90);
-  tint.addColorStop(0, skin);
-  tint.addColorStop(.28, skin);
-  tint.addColorStop(1, skin + "00");
-  ctx.fillStyle = tint;
-  ctx.fillRect(-96, -96, 192, 192);
+  ctx.clip(new Path2D("M-96 -96H96V96H-96Z " + edge + rim), "evenodd");
+  if (texture) {
+    ctx.drawImage(texture.tile, -96, -96, 192, 192);
+  } else {
+    ctx.fillStyle = skin;
+    ctx.scale(1, profile ? 1.18 : 1);
+    ctx.fill(new Path2D("M-69 -4 Q-15 -91 63 -2 Q-10 71 -69 -4Z"));
+  }
   ctx.restore();
-  ctx.save();
-  ctx.clip(new Path2D(edge + " V-70 H-57Z"));
-  const shadow = ctx.createRadialGradient(0, top / 2, 0, 0, top / 2, 55);
-  shadow.addColorStop(0, "#6d203242");
-  shadow.addColorStop(1, "#6d203200");
-  ctx.fillStyle = shadow;
-  ctx.fillRect(-57, -70, 110, 96);
-  ctx.restore();
-  ctx.fillStyle = "#732d3654";
-  ctx.fill(new Path2D("M-47 -13 Q-12 " + (top - 24) + " 39 -5 Q-15 " + (top - 17) + " -47 -13"));
-  ctx.fillStyle = "#5b253363";
-  ctx.fill(new Path2D("M-57 -3 Q-12 " + bottom + " 53 4 Q-14 " + (bottom + 4) + " -57 -3Z"));
-  const ink = ctx.createLinearGradient(-57, 0, 53, 0);
-  ink.addColorStop(0, "#381921");
-  ink.addColorStop(.45, "#27151b");
-  ink.addColorStop(1, "#532729a8");
-  ctx.fillStyle = ink;
-  ctx.fill(new Path2D(edge + " Q-22 " + (top - 14) + " -57 -3Z"));
-  // Attach each lash to the same quadratic curve as the edge.
-  for (let i = 0; i < 10; i++) {
-    const t = .055 + i * .067, u = 1 - t;
+  const ink = texture?.ink || "#381921";
+  const line = ctx.createLinearGradient(-35, 0, 63, 0);
+  line.addColorStop(0, ink);
+  line.addColorStop(.60, ink);
+  line.addColorStop(1, skin);
+  ctx.fillStyle = line;
+  // Paint the fold and lash shadow along the same curve as the moving edge.
+  function stroke(path, opacity) {
+    ctx.globalAlpha = opacity;
+    ctx.fill(new Path2D(path));
+  }
+  stroke("M-47 -14 Q-15 " + (top - 29) + " 28 -6 Q-17 " + (top - 24) + " -47 -14", .12);
+  if (opening) {
+    stroke(start + " Q-14 " + (bottom + 6) + end + rim, .49 * opening);
+  }
+  stroke(edge + " Q-21 " + (top - 21 - 6 * opening) + " -57 " + outer + "Z", .12);
+  stroke(edge + " Q-22 " + (top - 13 - 7 * opening) + " -57 " + outer + "Z", .87 + .10 * opening);
+  // Sweep small tapered tufts out of the outer corner.
+  for (const [t, length] of [[.07, 1.27], [.16, 1.08], [.22, .73], [.34, .8], [.47, .56], [.58, .39]]) {
+    const u = 1 - t;
     const x = -57 * u * u - 24 * t * u + 53 * t * t;
-    const y = -3 * u * u + 2 * top * t * u + 4 * t * t;
+    const y = outer * u * u + 2 * top * t * u + inner * t * t;
     ctx.save();
-    ctx.translate(x, y - 1);
-    ctx.rotate(.52 - 1.03 * closed - .038 * i);
-    const length = (1 - i * .064) * (i % 3 === 1 ? .97 : .68);
+    ctx.translate(x, y);
+    ctx.fillStyle = ink;
+    if (opening) {
+      ctx.save();
+      ctx.translate(0, -2 * t * u * (12 + 7 * opening));
+      ctx.scale(length, opening * length);
+      stroke("M2 2 Q-7 0 -11 -11 Q-8 0 -2 2Z", .86 * opening);
+      ctx.restore();
+    }
+    ctx.rotate(.63 - 1.08 * closed - t * .6);
     ctx.scale(length, length);
-    ctx.fillStyle = "#30161bd9";
-    ctx.fill(new Path2D("M3 -2 Q-4 6 -14 2 Q-4 3 0 -4Z"));
+    stroke("M6 -3 Q-2 4 -15 1 Q-6 3 -2 -2Z", .66);
+    stroke("M4 -4 Q-5 5 -11 5 Q-5 4 -2 -3Z", .38);
     ctx.restore();
   }
   ctx.restore();
 }
 
-function cagePaintLids(head, pose, id) {
+function cagePaintLids(head, pose, id, figure) {
   const ctx = cageEyeLayer(head, "portrait-lids");
   if (!ctx) return;
+  const textures = [];
+  figure.addEventListener("load", () => {
+    pose.lids.forEach(([x, y, angle, skin], i) => {
+      textures[i] = cageLidTexture(figure, skin, x, y, angle, i ? -.80 : .71, .65, 1086, 1448);
+    });
+  }, { once: true });
   let artwork;
   if (pose.lidTop) {
     artwork = new Image();
@@ -149,17 +327,34 @@ function cagePaintLids(head, pose, id) {
   return closed => {
     ctx.clearRect(340, 200, 370, 240);
     if (!closed) return;
-    const blend = artwork?.naturalWidth ? Math.max(0, 1 - (1 - closed) * 16) : 0;
+    const t = artwork?.naturalWidth ? Math.max(0, 1 - (1 - closed) * 6) : 0;
+    const blend = t * t * (3 - 2 * t);
     if (blend < 1) {
-      pose.lids.forEach(([x, y, angle, skin], i) => {
+      // The outer tips of these painted lashes extend into the hair.
+      // Keep the artist's edge there, well outside the moving aperture.
+      if (artwork?.naturalWidth) {
+        ctx.save();
+        ctx.beginPath();
+        ctx.rect(340, 200, 370, 240);
+        for (const [x, y, angle] of pose.lids) {
+          ctx.moveTo(x + 49 * Math.cos(angle), y + 49 * Math.sin(angle));
+          ctx.ellipse(x, y, 49, 23, angle, 0, 2 * Math.PI);
+        }
+        ctx.clip("evenodd");
+        ctx.drawImage(artwork, 240, pose.lidTop, 550, 330);
+        ctx.restore();
+      }
+      pose.lids.forEach(([x, y, angle, skin, contour], i) => {
         ctx.save();
         ctx.translate(x, y);
         ctx.rotate(angle);
         ctx.scale(i ? -.80 : .71, .65);
-        cageDrawLid(ctx, skin, closed);
+        if (contour) ctx.clip(new Path2D(contour));
+        cageDrawLid(ctx, skin, closed, false, textures[i], pose.curves?.[i]);
         ctx.restore();
       });
     }
+    cageFadeLids(ctx, closed);
     if (blend) {
       ctx.save();
       ctx.globalAlpha = blend;
@@ -169,40 +364,34 @@ function cagePaintLids(head, pose, id) {
   };
 }
 
-function cagePaintEyes(head, pose) {
+// Leave the original eyes untouched at rest. Move only the painted iris inside
+// the aperture, with a soft edge so the whites and lashes stay in place.
+function cagePaintEyes(head, pose, figure) {
   const ctx = cageEyeLayer(head, "portrait-eyes");
   if (!ctx) return;
   const eyes = pose.eyes.map(([outline, ...rest]) => [new Path2D(outline), ...rest]);
   return (x, y) => {
     ctx.clearRect(340, 200, 370, 240);
+    if ((!x && !y) || !figure.naturalWidth) return;
+    const sx = figure.naturalWidth / 1086, sy = figure.naturalHeight / 1448;
     for (const [cutout, cx, cy, radius] of eyes) {
       ctx.save();
       ctx.clip(cutout);
       ctx.translate(cx, cy);
       ctx.rotate(pose.tilt);
-      const sclera = ctx.createLinearGradient(0, -14, 0, 10);
-      sclera.addColorStop(0, "#a47d7b");
-      sclera.addColorStop(.44, "#ecd0c9");
-      sclera.addColorStop(1, "#fff2eb");
-      ctx.fillStyle = sclera;
-      ctx.fillRect(-65, -40, 130, 80);
-      ctx.translate(x * radius * .48, y * radius * .24);
-      const amber = ctx.createLinearGradient(0, -radius * .64, 0, radius * .77);
-      amber.addColorStop(0, "#220d0c");
-      amber.addColorStop(.48, "#693112");
-      amber.addColorStop(.8, "#db7427");
-      amber.addColorStop(1, "#ffc460");
-      function dot(px, py, w, h, fill) {
-        ctx.beginPath();
-        ctx.ellipse(px, py, w, h, 0, 0, Math.PI * 2);
-        ctx.fillStyle = fill;
-        ctx.fill();
-      }
-      dot(0, 0, radius, radius * 1.12, "#43170e");
-      dot(0, 0, radius - 1.5, radius, amber);
-      dot(0, -2, radius * .32, radius * .57, "#210c0a");
-      dot(-radius * .4, -2, 3, 2.5, "#fff9ee");
-      dot(radius * .45, 4, 1.5, 1.6, "#ffe7aa");
+      const dx = radius * .24 * x, dy = radius * .10 * y;
+      ctx.translate(dx, dy);
+      ctx.rotate(-pose.tilt);
+      ctx.drawImage(figure, (cx - 48) * sx, (cy - 36) * sy, 96 * sx, 72 * sy, -48, -36, 96, 72);
+      ctx.rotate(pose.tilt);
+      ctx.translate(-dx, -dy);
+      ctx.scale(1, .68);
+      const fade = ctx.createRadialGradient(0, 0, radius * .56, 0, 0, radius * 1.45);
+      fade.addColorStop(0, "transparent");
+      fade.addColorStop(1, "black");
+      ctx.globalCompositeOperation = "destination-out";
+      ctx.fillStyle = fade;
+      ctx.fillRect(-60, -60, 120, 120);
       ctx.restore();
     }
   };
@@ -233,13 +422,14 @@ function cageLivePortrait(host, id, intensity) {
   layer(head, "portrait-lock");
   layer(head, "portrait-lock portrait-lock-far");
   layer(head, "portrait-face");
-  const paint = cagePaintEyes(head, pose);
+  const figure = new Image();
+  const paint = cagePaintEyes(head, pose, figure);
   if (!paint) return;
-  const paintLids = cagePaintLids(head, pose, id);
+  const paintLids = cagePaintLids(head, pose, id, figure);
   const eyeX = (pose.eyes[0][1] + pose.eyes[1][1]) / (2 * 1086);
 
   return cageTrackPortrait(host, clip, stage, intensity, {
-    eyeX, eyeY: pose.eyeY / 1448, tilt: pose.tilt, paint, neck, paintLids, reach: 1,
+    eyeX, eyeY: pose.eyeY / 1448, tilt: pose.tilt, paint, neck, figure, paintLids, reach: 1,
   });
 }
 
@@ -550,7 +740,7 @@ function cageTrackPortrait(host, clip, stage, intensity, pose) {
   stage.toggleAttribute("data-paused", true);
   if (neck) {
     // Wait until the figure is decoded before hiding the static fallback.
-    const figure = new Image();
+    const { figure } = pose;
     figure.onload = () => {
       if (signal.aborted) return;
       host.prepend(clip);

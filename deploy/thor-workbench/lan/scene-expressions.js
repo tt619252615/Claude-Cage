@@ -13,7 +13,7 @@ const cageExpressions = {
   "herdr-aria": [[1491, 155], [1305, 281, 23, "#c97766"], [1391, 242, 33, "#ca7a69"]],
   "herdr-gpt": [[1459, 143], [1244, 221, 23, "#c5805e"], [1330, 181, 29, "#d18b6c"]],
   "herdr-grok": [[1465, 123], [1316, 260, 27, "#966668"], [1408, 222, 30, "#bd8480"]],
-  "herdr-gemini": [[1464, 182], [1341, 251, 12, "#ac758b", "M-46 -53Q51 -81 67 -2L-46 70Z"], [1382, 230, 20, "#c186a1"]],
+  "herdr-gemini": [[1464, 182], [1341, 251, 12, "#ac758b", "M-20 -54Q23 -70 40 -17Q33 13 -32 55Q-3 -13 -20 -54Z"], [1382, 230, 20, "#c186a1"]],
   "herdr-deepseek": [[1531, 189], [1342, 229, 24, "#ca9492"], [1430, 194, 27, "#d5a3a2"]],
   "herdr-qwen": [[1476, 81], [1322, 238, 19, "#be7a88"], [1395, 210, 23, "#c68896"]],
   "herdr-gpt-fern": [[1462, 159], [1232, 238, 23, "#cd8964"], [1316, 203, 29, "#cd9479"]],
@@ -71,7 +71,7 @@ const cageExpressions = {
   "herdr-gpt-cinema": [[1493, 405], [1298, 320, 19, "#d68e5f"], [1385, 277, 29, "#c8825e"]],
   "herdr-grok-comet": [[1455, 112], [1311, 272, 24, "#94779b"], [1407, 219, 31, "#a584a4"]],
   "herdr-gemini-piano": [[1515, 101], [1336, 188, 16, "#bb87cf"], [1402, 159, 25, "#b089cd"]],
-  "herdr-deepseek-otter": [[1491, 136], [1325, 273, 25, "#dc9d80"], [1429, 228, 32, "#dea183"]],
+  "herdr-deepseek-otter": [[1491, 136], [1325, 273, 25, "#dc9d80", "M-62 -82Q-82 4 -69 20Q-39 38 -33 86H96V-82Z"], [1429, 228, 32, "#dea183", "M-96 -78L32 -51Q54 -32 78 9L96 36V96H-96Z"]],
   "herdr-qwen-lotus": [[1486, 145], [1281, 277, 22, "#f8b5a7"], [1360, 240, 25, "#fabdad"]],
   "herdr-claude-ball": [[1506, 144], [1340, 265, 28, "#dc785c"], [1444, 229, 32, "#df7e61"]],
   "herdr-gpt-honey": [[1510, 144], [1284, 226, 25, "#ec9968"], [1373, 180, 28, "#ee9868"]],
@@ -208,6 +208,130 @@ function cageMountRig(scene, id, intensity) {
   return { place, faceSize: size, profile };
 }
 
+// The far eye meets the silhouette and the near one disappears under the
+// fringe. Trace them independently in the unrotated 192px eye canvases.
+function cageMacaronLid(far) {
+  const tile = document.createElement("canvas");
+  tile.width = tile.height = 96;
+  const ctx = tile.getContext("2d");
+  ctx.scale(.5, .5);
+  ctx.translate(96, 96);
+  const paint = (path, fill) => {
+    ctx.fillStyle = fill;
+    ctx.fill(new Path2D(path));
+  };
+  const outline = far
+    ? "M-56 -34 Q-18 -63 32 -37 Q52 -22 47 10 Q26 36 -3 42 Q-10 19 -34 2Z"
+    : "M-62 14 Q-56 -25 8 -42 Q27 -38 48 -47 L76 -34 L67 -26 Q50 35 -19 40 Q-47 40 -62 14Z";
+  // The cheek gets darker toward the fringe. The far lid sits beside
+  // the bright bridge of the nose, so its light falls in reverse.
+  const skin = far ? ctx.createLinearGradient(-12, -6, 50, 3) : ctx.createLinearGradient(-24, 1, 42, 15);
+  skin.addColorStop(0, far ? "#f39ebd" : "#fbbccd");
+  skin.addColorStop(.55, far ? "#f9abc5" : "#faacc3");
+  skin.addColorStop(.83, far ? "#fbb6cd" : "#fba6c1");
+  skin.addColorStop(1, far ? "#ffd6e1" : "#fba2bf");
+  ctx.filter = "blur(1.2px)";
+  paint(outline, skin);
+  paint(outline, skin);
+  ctx.filter = "none";
+  if (!far) {
+    const shadow = ctx.createLinearGradient(-28, -33, -24, 5);
+    shadow.addColorStop(0, "#f499b9a3");
+    shadow.addColorStop(1, "#f499b900");
+    ctx.globalCompositeOperation = "source-atop";
+    paint(outline, shadow);
+  } else {
+    paint("M-34 2 Q-13 12 4 40 L-2 37 Q-14 14 -34 2Z", "#fff2eaab");
+    paint("M-36 0 Q-14 14 -3 37 Q-13 12 -36 0", "#934679");
+  }
+  return tile;
+}
+
+function cageMacaronBlink(ctx, tile, far, t) {
+  const mix = (open, shut) => open + (shut - open) * t;
+  const opening = Math.max(0, 1 - t / .65);
+  const paint = (path, fill) => {
+    ctx.fillStyle = fill;
+    ctx.fill(new Path2D(path));
+  };
+  const edge = far
+    ? "M40 5 Q-3 " + mix(-36, 34) + " -35 -5"
+    : "M-43 22 C-24 " + mix(-16, 29) + " 16 " + mix(-20, 20) + " 62 -22";
+  const aperture = far
+    ? " Q-3 " + mix(60, 34) + " 40 5Z"
+    : " C16 " + mix(31, 20) + " -24 " + mix(38, 29) + " -43 22Z";
+  ctx.save();
+  ctx.save();
+  ctx.clip(new Path2D("M-96 -96H96V96H-96Z " + edge + aperture), "evenodd");
+  ctx.drawImage(tile, -96, -96, 192, 192);
+  ctx.restore();
+
+  const lash = far
+    ? " Q-7 " + mix(-59, 20) + " 40 5Z"
+    : " C14 " + mix(-40, 3) + " -31 " + mix(-26, 27) + " -43 22Z";
+  const fold = far
+    ? "M33 -10 Q-1 " + mix(-51, 11) + " -38 -20 Q-1 " + mix(-56, 6) + " 33 -10Z"
+    : "M-40 9 Q-4 " + mix(-43, 20) + " 43 -30 Q-7 " + mix(-48, 15) + " -40 9Z";
+  paint(fold, "#a4407080");
+  if (opening) {
+    ctx.save();
+    ctx.globalAlpha = .58 * opening;
+    const lower = far ? " Q-3 " + mix(68, 34) + " 40 5Z" :
+      " C16 " + mix(37, 20) + " -24 " + mix(40, 29) + " -43 22Z";
+    const rim = far ? "M40 5 Q-3 " + mix(60, 34) + " -35 -5" :
+      "M-43 22 C-24 " + mix(38, 29) + " 16 " + mix(31, 20) + " 62 -22";
+    paint(rim + lower, "#842047");
+    ctx.restore();
+  }
+  ctx.save();
+  ctx.translate(0, 3);
+  paint(edge + lash, "#d1397066");
+  ctx.restore();
+  const ink = ctx.createLinearGradient(far ? 40 : -43, 0, far ? -40 : 62, 0);
+  ink.addColorStop(0, "#9b3658");
+  ink.addColorStop(.36, "#4d1a43");
+  ink.addColorStop(.82, "#211132");
+  ink.addColorStop(1, "#140d2a");
+  paint(edge + lash, ink);
+  if (opening) {
+    ctx.save();
+    ctx.globalAlpha = .65 * opening;
+    paint(edge + lash, "#0b0511");
+    // Follow the top edge until the upper lashes turn under.
+    for (const u of [.16, .26, .32, .42, .55, .64, .75]) {
+      const v = 1 - u;
+      const x = far ? -35 * v * v - 14 * u * v + 40 * u * u :
+        62 * v ** 3 + 42 * v * v * u - 93 * v * u * u - 43 * u ** 3;
+      const y = far ? -5 * v * v + 2 * u * v * mix(-59, 20) + 5 * u * u :
+        -22 * v ** 3 + 3 * v * v * u * mix(-40, 3) + 3 * v * u * u * mix(-26, 27) + 22 * u ** 3;
+      ctx.save();
+      ctx.translate(x, y + 1);
+      ctx.scale((far ? -1 : 1) * (.9 - u), opening * (1.4 - u));
+      paint("M-4 2 Q4 0 8 -11 Q8 -2 2 2Z", "#25132c");
+      ctx.restore();
+    }
+    ctx.restore();
+  }
+  // Each tuft grows from a point on its moving lid. The far lashes turn
+  // toward the face outline while the near lashes sweep under the fringe.
+  for (const [u, length] of [[.96, 1.04], [.92, .68], [.855, .82], [.73, .59], [.66, .38]]) {
+    const v = 1 - u;
+    const x = far ? 40 * v * v - 6 * u * v - 35 * u * u :
+      -43 * v ** 3 - 72 * v * v * u + 48 * v * u * u + 62 * u ** 3;
+    const y = far ? 5 * v * v + 2 * u * v * mix(-36, 34) - 5 * u * u :
+      22 * v ** 3 + 3 * v * v * u * mix(-16, 29) + 3 * v * u * u * mix(-20, 20) - 22 * u ** 3;
+    ctx.save();
+    ctx.translate(x, y - 1);
+    ctx.scale((far ? -.74 : 1) * length, length);
+    ctx.rotate(mix(-.8, .24 + v * 1.55));
+    paint("M-3 -2 Q8 2 16 -6 Q11 2 1 2Z", "#241131");
+    paint("M-2 0 Q5 3 12 1 Q7 4 0 2Z", "#45142e");
+    ctx.restore();
+  }
+  ctx.restore();
+  cageFadeLids(ctx, t);
+}
+
 function cageSceneExpression(host, id, intensity) {
   const [pin, ...eyes] = cageExpressions[id];
   const [x, y] = eyes[0];
@@ -228,6 +352,8 @@ function cageSceneExpression(host, id, intensity) {
   const pupils = [];
   const highlights = [];
   const lids = [];
+  const macaron = id === "herdr-gemini-macaron";
+  const art = macaron ? null : new Image();
   for (const [cx, cy, radius, skin, contour] of eyes) {
     // Keep the painted iris color and lashes. Only the pupil moves inside the aperture.
     const iris = document.createElement("span");
@@ -243,21 +369,31 @@ function cageSceneExpression(host, id, intensity) {
     pupils.push(pupil);
     const lid = document.createElement("canvas");
     lid.className = "expression-lid";
-    lid.width = lid.height = 192;
+    lid.width = lid.height = macaron ? 96 : 192;
     const ctx = lid.getContext("2d");
     if (!ctx) { frame.remove(); return; }
+    ctx.scale(lid.width / 192, lid.height / 192);
     ctx.translate(96, 96);
     const mask = contour && new Path2D(contour);
+    const angle = profile ? .12 : tilt * .78;
+    const flip = profile || cx === u ? -1 : 1;
+    const scale = radius * 3.5 / 192;
+    let texture = macaron ? cageMacaronLid(cx === x) : null;
+    art?.addEventListener("load", () => {
+      if (scene.isConnected) texture = cageLidTexture(art, skin, cx, cy, angle, flip * scale, scale, 1672, 941, profile);
+    }, { once: true });
     lids.push(closed => {
       // Clear before clipping so a profile's antialiased edge leaves no residue.
       ctx.clearRect(-96, -96, 192, 192);
       if (!closed) return;
+      if (macaron) return cageMacaronBlink(ctx, texture, cx === x, closed);
       ctx.save();
       if (mask) ctx.clip(mask);
-      ctx.rotate(profile ? .12 : tilt * .78);
-      if (profile || cx === u) ctx.scale(-1, 1);
-      cageDrawLid(ctx, skin, closed, profile);
+      ctx.rotate(angle);
+      ctx.scale(flip, 1);
+      cageDrawLid(ctx, skin, closed, profile, texture);
       ctx.restore();
+      cageFadeLids(ctx, closed);
     });
     const light = document.createElement("span");
     light.className = "expression-light";
@@ -265,18 +401,24 @@ function cageSceneExpression(host, id, intensity) {
     highlights.push(light);
     place(lid, cx, cy, radius * 3.5);
   }
+  const source = getComputedStyle(scene).backgroundImage.match(/^url\("(.+)"\)$/);
+  if (art && source) art.src = source[1];
   const star = document.createElement("span");
   star.className = "expression-star";
   place(star, pin[0], pin[1], eyes.at(-1)[2] * 1.9);
   function paint(dx, dy) {
+    const amount = Math.min(1, Math.hypot(dx, dy) * 3);
     for (const pupil of pupils) {
+      pupil.style.opacity = amount;
       pupil.style.transform = "translate(" + (dx * 12) + "%," + (dy * 6) + "%)";
     }
     for (const light of highlights) {
+      light.style.opacity = amount * .24;
       light.style.transform = "translate(" + (dx * 80 - 30) + "%," + (dy * 55 - 25) + "%)";
     }
   }
 
+  paint(0, 0);
   return cageTrackPortrait(host, frame, scene, intensity, {
     eyeX: (x + u) / (2 * 1672), eyeY: (y + v) / (2 * 941), tilt, paint,
     reach: .32, faceSize, profile,
