@@ -141,8 +141,11 @@ function cageMountRig(scene, id, intensity) {
     return node;
   }
   const rig = layer(scene, "expression-rig");
+  // Both rain profiles share the same drawing. Pivot near the jaw to keep
+  // the mouth aligned with the stationary edge of the illustration.
+  const profile = id === "herdr-rain" || id === "herdr-rain-original";
   rig.style.setProperty("--outline", "polygon(" + points.join(",") + ")");
-  rig.style.setProperty("--pivot", px(cx) + " " + py(eyeLine + size * .34));
+  rig.style.setProperty("--pivot", profile ? px(1373) + " " + py(458) : px(cx) + " " + py(eyeLine + size * .34));
   rig.style.setProperty("--center", px(cx) + " " + py(eyeLine - size * .08));
   rig.style.setProperty("--face-width", size * .65 / 836 * 100 + "%");
   rig.style.setProperty("--face-height", py(size * .69));
@@ -202,13 +205,7 @@ function cageMountRig(scene, id, intensity) {
     head.insertBefore(lock, face);
   }
 
-  function follow(dx, dy) {
-    const pitch = -dy * 2.6;
-    const yaw = dx * 4.2;
-    turn.style.transform = "perspective(1100px) rotateY(" + yaw + "deg) rotateX(" + pitch +
-      "deg) rotate(" + (dx * .93 + dy * .38) + "deg)";
-  }
-  return { place, follow };
+  return { place, faceSize: size, profile };
 }
 
 function cageSceneExpression(host, id, intensity) {
@@ -227,7 +224,7 @@ function cageSceneExpression(host, id, intensity) {
 
   const parent = host.querySelector(".scene-art") || host;
   parent.prepend(frame);
-  const { place, follow } = cageMountRig(scene, id, intensity);
+  const { place, faceSize, profile } = cageMountRig(scene, id, intensity);
   const pupils = [];
   const highlights = [];
   const lids = [];
@@ -257,9 +254,9 @@ function cageSceneExpression(host, id, intensity) {
       if (!closed) return;
       ctx.save();
       if (mask) ctx.clip(mask);
-      ctx.rotate(tilt * .7);
-      if (eyes.length === 1 || cx === u) ctx.scale(-1, 1);
-      cageDrawLid(ctx, skin, closed);
+      ctx.rotate(profile ? .12 : tilt * .78);
+      if (profile || cx === u) ctx.scale(-1, 1);
+      cageDrawLid(ctx, skin, closed, profile);
       ctx.restore();
     });
     const light = document.createElement("span");
@@ -272,7 +269,6 @@ function cageSceneExpression(host, id, intensity) {
   star.className = "expression-star";
   place(star, pin[0], pin[1], eyes.at(-1)[2] * 1.9);
   function paint(dx, dy) {
-    follow(dx, dy);
     for (const pupil of pupils) {
       pupil.style.transform = "translate(" + (dx * 12) + "%," + (dy * 6) + "%)";
     }
@@ -283,7 +279,7 @@ function cageSceneExpression(host, id, intensity) {
 
   return cageTrackPortrait(host, frame, scene, intensity, {
     eyeX: (x + u) / (2 * 1672), eyeY: (y + v) / (2 * 941), tilt, paint,
-    reach: .32,
+    reach: .32, faceSize, profile,
     paintLids(closed) {
       for (const draw of lids) draw(closed);
     },

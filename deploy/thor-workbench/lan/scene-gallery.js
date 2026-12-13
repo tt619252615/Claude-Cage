@@ -11,10 +11,12 @@ function CageSceneGallery() {
   const [selected, select] = B.useState(null);
   const [character, setCharacter] = B.useState("");
   const [draft, setDraft] = B.useState(null);
+  const [showActions, setShowActions] = B.useState(false);
   const [failed, setFailed] = B.useState(false);
   const dialog = B.useRef(null);
   const trigger = B.useRef(null);
   const hero = B.useRef(null);
+  const portrait = B.useRef(null);
   const scenes = Vn.filter(item => item.id.startsWith("herdr-"));
   const active = scenes.find(item => item.id === theme.preset);
   const preview = scenes.find(item => item.id === selected) || active;
@@ -37,14 +39,20 @@ function CageSceneGallery() {
   B.useLayoutEffect(() => {
     if (!hero.current || !selected) return;
     const live = cageLivePortrait(hero.current, selected, options?.motion);
-    return () => live?.dispose();
+    portrait.current = live;
+    return () => {
+      portrait.current = null;
+      live?.dispose();
+    };
   }, [selected, options?.motion]);
 
   if (!active) return null;
   const companions = !!preview.companion;
-  const invite = options?.motion === "off" ? "静态预览" :
-    cagePortraitPoses[preview.id] ? "分层动态 / 移动鼠标" :
-    cageExpressions[preview.id] ? "人物动态 / 移动鼠标" : preview.artStyle || "轻触插画";
+  const actions = Object.keys(cagePortraitActions);
+  const disabled = options?.disabledActions || [];
+  const enabled = actions.filter(name => !disabled.includes(name));
+  const invite = options?.motion === "off" ? "静态预览" : disabled.includes("nod") ? "移近跟随" :
+    "移近跟随 / 轻触点头";
   const characters = [...new Set(scenes.map(item => item.companion).filter(Boolean))];
   const choices = scenes.filter(item => character ? item.companion === character : !!item.companion === companions);
   const unchanged = preview.id === active.id;
@@ -53,11 +61,14 @@ function CageSceneGallery() {
   const skipPreview = skipped.includes(preview.id);
   const available = choices.filter(item => item !== preview && !skipped.includes(item.id));
   function edit(value) {
-    setDraft({ ...options, ...value });
+    const next = { ...options, ...value };
+    if (value.disabledActions) next.disabledActions = actions.filter(name => value.disabledActions.includes(name));
+    setDraft(next);
   }
   function close() {
     if (saving) return;
     setFailed(false);
+    setShowActions(false);
     dialog.current?.close();
     select(null);
     setCharacter("");
@@ -87,6 +98,17 @@ function CageSceneGallery() {
     if (!ok) return;
     if (rotation && (changed || !unchanged)) rotation.configure(options, unchanged ? null : preview.id);
     if (dialog.current?.open) close();
+  }
+  function actionSettings() {
+    return h("div", { className: "scene-actions", role: "group", "aria-label": "人物动作" },
+      actions.map(name => h("label", { key: name },
+        h("input", { type: "checkbox", checked: enabled.includes(name),
+          onChange: event => edit({ disabledActions: event.target.checked
+            ? disabled.filter(key => key !== name) : [...disabled, name] }) }),
+        cagePortraitActions[name])),
+      h("button", { type: "button", onClick: () => edit({ disabledActions: enabled.length ? actions : [] }) },
+        enabled.length ? "全部关闭" : "全部开启"),
+      h("small", null, "前四项待机时轮换, 点头仅在点击插画时触发. 眨眼和呼吸不受影响."));
   }
   function schedule() {
     if (!options) return null;
@@ -145,7 +167,7 @@ function CageSceneGallery() {
         h("button", { type: "button", className: "scene-close", "aria-label": "关闭图览", onClick: close }, "×")),
       h("button", {
         type: "button", key: preview.id, ref: hero, className: "scene-hero", "data-scene": preview.id,
-        "data-motion": options?.motion,
+        "data-motion": options?.motion, "data-disabled-actions": disabled.join(" "),
         "aria-label": "与插画互动", onClick: cageSceneSpark,
       }, h("span", { className: "scene-art" }),
         h(CageAirPreview, { id: preview.id, intensity: options?.motion }),
@@ -172,10 +194,19 @@ function CageSceneGallery() {
           [["off", "关闭"], ["soft", "轻柔"], ["full", "生动"]].map(([value, label]) =>
             h("button", { key: value, type: "button", "aria-pressed": options.motion === value,
               onClick: () => edit({ motion: value }) }, label))),
+        options.motion !== "off" && h("button", { type: "button", className: "scene-action-toggle",
+          "aria-expanded": showActions, onClick: () => setShowActions(!showActions) },
+          "人物动作", h("small", null, enabled.length + "/" + actions.length)),
+        options.motion !== "off" && enabled.length > 0 && h("select", {
+          className: "scene-action", "aria-label": "试播人物动作", value: "",
+          onChange: event => portrait.current?.play(event.target.value),
+        }, h("option", { value: "", disabled: true }, "试播动作"),
+          enabled.map(key => h("option", { key, value: key }, cagePortraitActions[key]))),
         h("button", { type: "button", className: "scene-skip", "aria-pressed": skipPreview,
           title: "跳过后仍可手动选择, 保存后生效", onClick: () => edit({
             skipped: skipPreview ? skipped.filter(id => id !== preview.id) : [...skipped, preview.id],
           }) }, skipPreview ? "恢复轮换" : "跳过此景")),
+      options && options.motion !== "off" && showActions && actionSettings(),
       schedule(),
       h("footer", null,
         changed && !unchanged && h("button", { type: "button", className: "scene-save-only",

@@ -3,7 +3,7 @@ const fs = require("node:fs");
 const test = require("node:test");
 const vm = require("node:vm");
 
-const source = ["scene-gallery.js", "scene-rotation.js"]
+const source = ["live-portrait.js", "scene-gallery.js", "scene-rotation.js"]
   .map(file => fs.readFileSync(__dirname + "/" + file, "utf8")).join("\n");
 const scenes = [...require("./herdr-presets.json"), ...require("./scene-library.json")];
 const options = { enabled: true, minutes: 5, scope: "role" };
@@ -141,4 +141,22 @@ test("motion and exclusions survive reload without restarting the countdown", ()
   b.advance(300000);
   assert.notEqual(b.current, "herdr-gpt-fern");
   assert.equal(env.mount("b").config.motion, "soft");
+});
+
+test("gesture choices follow the user across rotation, reload and tabs, even with motion off", () => {
+  const env = setup(), a = env.mount(), tab = env.mount();
+  a.configure(options);
+  a.advance(299000);
+  a.configure({ ...a.config, disabledActions: ["rest", "nod"], motion: "off" });
+  a.advance(1000);
+  assert.notEqual(a.current, "herdr-gpt");
+  const key = [...env.store.keys()][0];
+  env.window.dispatchEvent(Object.assign(new Event("storage"), { key }));
+  assert.equal(tab.config.disabledActions.join(), "rest,nod");
+  assert.equal(env.mount().config.disabledActions.join(), "rest,nod");
+  assert.equal(env.mount("b").config.disabledActions.length, 0);
+  for (const [value, expected] of [[undefined, ""], ["rest", ""], [["rest", "invalid", "rest"], "rest"]]) {
+    env.store.set(key, JSON.stringify({ ...options, disabledActions: value }));
+    assert.equal(env.mount().config.disabledActions.join(), expected);
+  }
 });

@@ -2,7 +2,7 @@
 function createSceneRotation(scenes, username) {
   const key = "cage.sceneRotation.v1." + username;
   const catalog = new Map(scenes.filter(item => item.id.startsWith("herdr-")).map(item => [item.id, item]));
-  const defaults = { enabled: false, minutes: 30, scope: "role", motion: "soft", skipped: [] };
+  const defaults = { enabled: false, minutes: 30, scope: "role", motion: "soft", skipped: [], disabledActions: [] };
   let config = defaults, base = "", current = "", elapsed = 0, seen = [];
   let published = "", listener, dirty = false;
 
@@ -33,7 +33,9 @@ function createSceneRotation(scenes, username) {
     const saved = read();
     const motion = ["soft", "full", "off"].includes(saved.motion) ? saved.motion : defaults.motion;
     const skipped = Array.isArray(saved.skipped) ? saved.skipped.filter(id => catalog.has(id)) : [];
-    config = { enabled: saved.enabled, minutes: saved.minutes, scope: saved.scope, motion, skipped };
+    const disabledActions = Array.isArray(saved.disabledActions)
+      ? Object.keys(cagePortraitActions).filter(name => saved.disabledActions.includes(name)) : [];
+    config = { enabled: saved.enabled, minutes: saved.minutes, scope: saved.scope, motion, skipped, disabledActions };
     reset(base);
     if (config.enabled && saved.base === base && catalog.has(saved.current)) {
       current = saved.current;
@@ -177,6 +179,13 @@ function useCageRotation(React, account, theme, busy, catalog, applyPreset) {
     root.dataset.sceneMotion = motion;
     return () => { delete root.dataset.sceneMotion; };
   }, [motion, id]);
+  const disabledActions = rotation?.config?.disabledActions.join(" ");
+  React.useLayoutEffect(() => {
+    if (disabledActions === undefined || !id?.startsWith("herdr-")) return;
+    const root = document.documentElement;
+    root.dataset.disabledActions = disabledActions;
+    return () => { delete root.dataset.disabledActions; };
+  }, [disabledActions, id]);
   const visible = enabled && rotation.base === id ? rotation.current : id;
   const display = React.useMemo(() => visible && visible !== id ? applyPreset(theme, "dark", visible) : theme,
     [theme, id, visible, applyPreset]);

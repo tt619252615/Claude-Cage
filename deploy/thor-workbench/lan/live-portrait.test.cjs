@@ -92,3 +92,44 @@ test("eyelids close smoothly, briefly meet and open more slowly", () => {
     assert.ok(Math.abs(step) < .016);
   }
 });
+
+test("every gesture has a distinct choreography and returns to neutral", () => {
+  const poses = new Set();
+  const { cageGesture } = context;
+  const neutral = cageGesture("", 0);
+  for (const name of ["listen", "read", "sky", "rest", "nod"]) {
+    const frames = [];
+    for (let ms = 0; ms <= 3200; ms += 10) {
+      const pose = cageGesture(name, ms);
+      for (const value of Object.values(pose)) assert.ok(Math.abs(value) <= 1, name);
+      frames.push(pose);
+    }
+    for (const key of Object.keys(neutral)) {
+      assert.equal(Math.abs(frames[0][key]), 0);
+      assert.equal(Math.abs(frames.at(-1)[key]), 0);
+    }
+    assert.ok(frames.some(f => Math.abs(f.dip) > .25 && Math.abs(f.lean) > .1), name);
+    poses.add(JSON.stringify(frames));
+  }
+  assert.equal(poses.size, 5);
+  const firstLook = cageGesture("listen", 120);
+  assert.ok(firstLook.x < -.4 && Math.abs(firstLook.roll) === 0);
+  assert.ok(cageGesture("read", 320).x < 0 && cageGesture("read", 1150).x > 0);
+  assert.ok(cageGesture("read", 1470).x < 0);
+  assert.ok(cageGesture("sky", 1400).dip < 0);
+});
+
+test("rest closes after the downward glance and opens as the chin rises", () => {
+  const closed = context.cageRestProgress;
+  const rest = ms => context.cageGesture("rest", ms);
+  assert.ok(rest(150).y > 0);
+  assert.equal(closed(150), 0);
+  assert.ok(closed(270) > .45 && closed(270) < .55);
+  for (let ms = 390; ms <= 2070; ms += 10) assert.equal(closed(ms), 1);
+  assert.ok(rest(2070).dip < rest(1400).dip);
+  assert.equal(rest(2070).y, 0);
+  assert.ok(closed(2200) > 0 && closed(2200) < 1);
+  assert.equal(closed(2360), 0);
+  assert.ok(rest(2360).dip > 0);
+  assert.equal(rest(3150).dip, 0);
+});

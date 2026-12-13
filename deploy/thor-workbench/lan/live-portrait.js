@@ -86,15 +86,16 @@ function cageBlinkProgress(ms) {
 }
 
 // Draw around the shrinking aperture. The iris and its reflection stay underneath.
-function cageDrawLid(ctx, skin, closed) {
-  const top = -62 + 84 * closed;
-  const bottom = 47 - 25 * closed;
+function cageDrawLid(ctx, skin, closed, profile = false) {
+  const top = -62 + 90 * closed;
+  const bottom = 47 - 19 * closed;
   const edge = "M-57 -3 Q-12 " + top + " 53 4";
   ctx.save();
   ctx.globalAlpha = Math.min(1, closed * 2.7);
   ctx.save();
   ctx.clip(new Path2D("M-96 -96H96V96H-96Z " + edge + " Q-12 " + bottom + " -57 -3Z"), "evenodd");
-  ctx.scale(1, .66);
+  // A side view exposes a taller band of lower lashes.
+  ctx.scale(1, profile ? .90 : .70);
   const tint = ctx.createRadialGradient(0, 0, 37, 0, 0, 90);
   tint.addColorStop(0, skin);
   tint.addColorStop(.28, skin);
@@ -110,22 +111,28 @@ function cageDrawLid(ctx, skin, closed) {
   ctx.fillStyle = shadow;
   ctx.fillRect(-57, -70, 110, 96);
   ctx.restore();
-  ctx.fillStyle = "#48182d50";
-  ctx.fill(new Path2D("M-50 -12 Q-9 " + (top - 29) + " 41 -7 Q-8 " + (top - 25) + " -50 -12"));
+  ctx.fillStyle = "#732d3654";
+  ctx.fill(new Path2D("M-47 -13 Q-12 " + (top - 24) + " 39 -5 Q-15 " + (top - 17) + " -47 -13"));
   ctx.fillStyle = "#5b253363";
   ctx.fill(new Path2D("M-57 -3 Q-12 " + bottom + " 53 4 Q-14 " + (bottom + 4) + " -57 -3Z"));
-  ctx.fillStyle = "#30161b";
-  ctx.fill(new Path2D(edge + " Q-14 " + (top - 14) + " -57 -3Z"));
+  const ink = ctx.createLinearGradient(-57, 0, 53, 0);
+  ink.addColorStop(0, "#381921");
+  ink.addColorStop(.45, "#27151b");
+  ink.addColorStop(1, "#532729a8");
+  ctx.fillStyle = ink;
+  ctx.fill(new Path2D(edge + " Q-22 " + (top - 14) + " -57 -3Z"));
   // Attach each lash to the same quadratic curve as the edge.
-  for (let i = 0; i < 6; i++) {
-    const t = .06 + i * .071, u = 1 - t;
+  for (let i = 0; i < 10; i++) {
+    const t = .055 + i * .067, u = 1 - t;
     const x = -57 * u * u - 24 * t * u + 53 * t * t;
     const y = -3 * u * u + 2 * top * t * u + 4 * t * t;
     ctx.save();
-    ctx.translate(x, y - 2);
-    ctx.rotate(.65 - 1.52 * closed + i * .08);
-    ctx.scale(1 - i * .09, 1);
-    ctx.fill(new Path2D("M4 2 Q-5 0 -12 -5 Q-6 2 2 4Z"));
+    ctx.translate(x, y - 1);
+    ctx.rotate(.52 - 1.03 * closed - .038 * i);
+    const length = (1 - i * .064) * (i % 3 === 1 ? .97 : .68);
+    ctx.scale(length, length);
+    ctx.fillStyle = "#30161bd9";
+    ctx.fill(new Path2D("M3 -2 Q-4 6 -14 2 Q-4 3 0 -4Z"));
     ctx.restore();
   }
   ctx.restore();
@@ -236,6 +243,71 @@ function cageLivePortrait(host, id, intensity) {
   });
 }
 
+// Keep the lids together through the lowest point of the nod. Reopen only
+// once the chin starts to lift and the gaze is almost centered again.
+const cageRestDuration = 2360;
+function cageRestProgress(ms) {
+  if (ms <= 150 || ms >= cageRestDuration) return 0;
+  if (ms < 390) return .5 - .5 * Math.cos(Math.PI * (ms - 150) / 240);
+  if (ms <= 2070) return 1;
+  return .5 + .5 * Math.cos(Math.PI * (ms - 2070) / (cageRestDuration - 2070));
+}
+
+const cagePortraitActions = {
+  listen: "歪头倾听", read: "低头阅读", sky: "抬眼远望", rest: "闭目小憩", nod: "点头回应",
+};
+
+// Eyes lead the movement. The chin and shoulders settle at different times.
+function cageGesture(name, ms) {
+  function ease(start, end) {
+    const t = Math.max(0, Math.min(1, (ms - start) / (end - start)));
+    return t * t * (3 - 2 * t);
+  }
+  function pulse(start, peak, release, end) {
+    return ease(start, peak) - ease(release, end);
+  }
+  switch (name) {
+    case "listen": {
+      const tilt = pulse(140, 830, 1710, 2530);
+      return {
+        x: -.77 * pulse(0, 190, 1210, 1530), y: -.18 * tilt,
+        roll: -tilt + .11 * pulse(2200, 2610, 2630, 2990),
+        dip: .28 * tilt, lean: -.88 * pulse(350, 1010, 1820, 2860),
+      };
+    }
+    case "read": {
+      const down = pulse(0, 210, 2150, 2530);
+      const scan = pulse(320, 1130, 1280, 1470) + .74 * pulse(1490, 2100, 2150, 2450);
+      return {
+        x: -.62 * down + 1.12 * scan, y: .77 * down + .14 * pulse(1290, 1550, 2120, 2400),
+        roll: -.5 * down + .52 * scan, dip: .82 * pulse(150, 850, 2240, 2940),
+        lean: -.52 * pulse(290, 1190, 2260, 3100),
+      };
+    }
+    case "sky": {
+      const lift = pulse(120, 1040, 2010, 2970);
+      return {
+        x: -.72 * pulse(0, 260, 1230, 1960), y: -.95 * pulse(70, 420, 1840, 2370),
+        roll: .66 * lift, dip: -.83 * lift, lean: .84 * pulse(320, 1170, 2070, 3130),
+      };
+    }
+    case "rest": {
+      const sink = pulse(180, 1120, 1660, 2770);
+      return {
+        x: 0, y: .38 * pulse(0, 270, 1340, 2010),
+        roll: -.36 * pulse(310, 1210, 1760, 3010),
+        dip: .88 * sink, lean: -.52 * pulse(480, 1340, 1930, 3140),
+      };
+    }
+    case "nod": {
+      const bow = pulse(0, 370, 425, 970) - .16 * pulse(850, 1050, 1090, 1400);
+      return { x: 0, y: .42 * bow, roll: -.34 * bow, dip: bow, lean: -.35 * pulse(85, 460, 520, 1310) };
+    }
+    default:
+      return { x: 0, y: 0, roll: 0, dip: 0, lean: 0 };
+  }
+}
+
 // Both styles share pointer tracking, blink timing and pause/dispose behavior.
 function cageTrackPortrait(host, clip, stage, intensity, pose) {
   const full = intensity === "full";
@@ -244,45 +316,154 @@ function cageTrackPortrait(host, clip, stage, intensity, pose) {
   const events = new AbortController();
   const { signal } = events;
   const { eyeX, eyeY, reach, paint, neck, paintLids } = pose;
+  const joint = neck || stage.querySelector(".expression-turn");
+  const shoulders = stage.querySelector(".portrait-breath, .expression-chest");
+  const locks = stage.querySelectorAll(".portrait-lock, .expression-lock");
+  const strength = full ? 1 : .67;
+  // Give gestures a wider arc without pushing the pupils past the lash line.
+  const amplitude = full ? (neck ? 1.65 : 1.45) : strength;
+  // Only the transparent figures have room behind their silhouette.
+  const dipScale = neck ? .28 : pose.faceSize / 941 * (pose.profile ? .44 : 1.7);
+  // The gallery owns a draft. Welcome and Herdr share the saved preferences.
+  const preferences = host.hasAttribute("data-disabled-actions") ? host : root;
+  let disabled, idle, next;
+  let idleTimer, gesture, lastFrame;
+  let yaw = 0, pitch = 0, roll = 0, dip = 0, lean = 0;
+  let swing = 0, velocity = 0;
   let visible = false, quiet = false, running = false;
   let blinkTimer, resumeTimer, returnTimer, frame;
   let targetX = 0, targetY = 0, gazeX = 0, gazeY = 0;
-  let blinkFrame;
-  function blink() {
-    if (!running || !paintLids || stage.hasAttribute("data-blink")) return;
-    clearTimeout(blinkTimer);
-    stage.toggleAttribute("data-blink", true);
+  let blinkFrame, resting = false, closure = 0;
+  function blink(slow = false) {
+    if (!running || !paintLids) return;
+    if (!slow && stage.hasAttribute("data-blink")) return;
+    // If a spontaneous blink overlaps a rest, continue from its current frame.
+    const from = closure;
     const start = performance.now();
+    animateLids(now => {
+      const ms = now - start;
+      if (!slow) return cageBlinkProgress(ms);
+      const amount = cageRestProgress(ms);
+      return ms < 390 ? from + (1 - from) * amount : amount;
+    }, start + (slow ? cageRestDuration : cageBlinkDuration), slow);
+  }
+  function animateLids(sample, end, slow) {
+    clearTimeout(blinkTimer);
+    cancelAnimationFrame(blinkFrame);
+    resting = slow;
+    stage.toggleAttribute("data-blink", true);
     function tick(now) {
-      const elapsed = now - start;
-      paintLids(cageBlinkProgress(elapsed));
-      if (elapsed < cageBlinkDuration) {
+      const value = now < end ? sample(now) : 0;
+      if (value !== closure) paintLids(value);
+      closure = value;
+      if (now < end) {
         blinkFrame = requestAnimationFrame(tick);
         return;
       }
+      resting = false;
       stage.removeAttribute("data-blink");
       blinkTimer = setTimeout(blink, 4100 + Math.random() * 5200);
     }
     blinkFrame = requestAnimationFrame(tick);
   }
-  function follow() {
+  function openEyes() {
+    if (!resting) return;
+    const start = performance.now();
+    const from = closure;
+    const duration = Math.max(1, 200 * Math.sqrt(from));
+    animateLids(now => from * cageBlinkProgress(133 + 187 * Math.max(0, now - start) / duration),
+      start + duration, false);
+  }
+  function scheduleIdle(first = false) {
+    clearTimeout(idleTimer);
+    if (!idle.length) return;
+    const delay = first ? 3400 + Math.random() * 1900 : (full ? 6400 : 11200) + Math.random() * 5000;
+    idleTimer = setTimeout(() => {
+      if (returnTimer) return scheduleIdle();
+      play(idle[next], true);
+      next = (next + 1) % idle.length;
+    }, delay);
+  }
+  function play(name, automatic = false) {
+    if (!running || !Object.hasOwn(cagePortraitActions, name) || disabled.has(name)) return;
+    clearTimeout(idleTimer);
+    clearTimeout(returnTimer);
+    returnTimer = 0;
+    targetX = targetY = 0;
+    gesture = { name, start: performance.now(), automatic };
+    stage.dataset.gesture = name;
+    if (name === "rest") {
+      blink(true);
+    } else {
+      openEyes();
+      if (name === "nod") blink();
+    }
+    wake();
+  }
+  function wake() {
+    if (frame) return;
+    lastFrame = performance.now();
+    frame = requestAnimationFrame(follow);
+  }
+  function follow(now) {
     frame = 0;
     if (!running) return;
-    gazeX += (targetX - gazeX) * .32;
-    gazeY += (targetY - gazeY) * .32;
-    paint(gazeX, gazeY);
-    if (Math.abs(targetX - gazeX) + Math.abs(targetY - gazeY) > .012) {
-      frame = requestAnimationFrame(follow);
+    const dt = Math.min(50, Math.max(1, now - lastFrame));
+    lastFrame = now;
+    const ms = gesture ? now - gesture.start : 0;
+    const action = cageGesture(gesture?.name, ms);
+    let moving = false;
+    function approach(value, target, lag) {
+      if (Math.abs(target - value) < .003) return target;
+      moving = true;
+      return target + (value - target) * Math.exp(-dt / lag);
     }
+    const x = returnTimer ? targetX : action.x * strength;
+    const y = returnTimer ? targetY : action.y * strength;
+    gazeX = approach(gazeX, x, 43);
+    gazeY = approach(gazeY, y, 43);
+    yaw = approach(yaw, x, 160);
+    pitch = approach(pitch, y, 160);
+    const prev = roll + yaw * .56;
+    roll = approach(roll, action.roll * amplitude, 86);
+    dip = approach(dip, action.dip * amplitude, 73);
+    lean = approach(lean, action.lean * amplitude, 114);
+
+    // A damped pendulum lets the tips catch up after the head stops.
+    velocity -= (roll + yaw * .56 - prev) * 17;
+    const steps = Math.ceil(dt / 10);
+    const step = dt / steps / 1000;
+    for (let i = 0; i < steps; i++) {
+      velocity -= (80 * swing + 10 * velocity) * step;
+      swing += velocity * step;
+    }
+    if (Math.abs(velocity) + Math.abs(swing) < .01) swing = velocity = 0;
+    else moving = true;
+    paint(gazeX, gazeY);
+    const angle = yaw * .93 + pitch * .38 + roll * (neck ? 3.2 : 1.55);
+    // Move from the spine first so lifting the chin cannot separate the collar.
+    joint.style.transform = "perspective(1100px) rotateY(" + yaw * (full ? 5.4 : 4.2) + "deg) rotateX(" +
+      (-pitch * 2.6 - dip * 3.4) + "deg) rotate(" + (neck ? angle * .42 : angle) + "deg)";
+    joint.style.translate = "0 " + (dip * dipScale) + "%";
+    shoulders.style.rotate = (neck ? angle * .58 + lean * 1.18 : lean * .76) + "deg";
+    if (neck) shoulders.style.translate = "0 " + (dip * .94) + "%";
+    for (const lock of locks) lock.style.rotate = (swing * (full ? 7 : 6) - angle * .45) + "deg";
+
+    if (gesture && ms >= (gesture.name === "nod" ? 1400 : 3150)) {
+      gesture = null;
+      delete stage.dataset.gesture;
+      scheduleIdle();
+    }
+    if (gesture || moving) frame = requestAnimationFrame(follow);
   }
   function look(x, y) {
     targetX = x;
     targetY = y;
-    if (neck) neck.style.transform = "rotate(" + (x * 1.05 + y * .48) + "deg)";
-    if (!frame) frame = requestAnimationFrame(follow);
+    wake();
   }
   function relax() {
     clearTimeout(returnTimer);
+    returnTimer = 0;
     if (running && (targetX || targetY)) look(0, 0);
   }
   function point(event) {
@@ -292,20 +473,51 @@ function cageTrackPortrait(host, clip, stage, intensity, pose) {
     const dx = ((event.clientX - box.left) / box.width - eyeX) / reach;
     const dy = ((event.clientY - box.top) / box.height - eyeY) / reach;
     if (Math.hypot(dx, dy) > 1.25) return relax();
+    if (gesture?.automatic) {
+      openEyes();
+      gesture = null;
+      delete stage.dataset.gesture;
+      scheduleIdle();
+    }
     const target = cageGaze(pose, dx, dy, full);
     look(target.x, target.y);
     clearTimeout(returnTimer);
     returnTimer = setTimeout(relax, 2600);
   }
   function stop() {
+    clearTimeout(idleTimer);
+    gesture = null;
+    delete stage.dataset.gesture;
+    yaw = pitch = roll = dip = lean = swing = velocity = 0;
+    targetX = targetY = gazeX = gazeY = 0;
+    joint.style.transform = joint.style.translate = shoulders.style.rotate = shoulders.style.translate = "";
+    for (const lock of locks) lock.style.rotate = "";
+    paint(0, 0);
     clearTimeout(returnTimer);
+    returnTimer = 0;
     clearTimeout(blinkTimer);
     cancelAnimationFrame(blinkFrame);
+    resting = false;
+    closure = 0;
     if (stage.hasAttribute("data-blink")) paintLids(0);
     cancelAnimationFrame(frame);
     frame = 0;
     stage.removeAttribute("data-blink");
     stage.toggleAttribute("data-paused", true);
+  }
+  function updateActions() {
+    disabled = new Set((preferences.dataset.disabledActions || "").split(" "));
+    idle = ["listen", "sky", "read", "rest"].filter(name => !disabled.has(name));
+    next = Math.floor(Math.random() * idle.length);
+    if (!running) return;
+    if (gesture) {
+      if (!disabled.has(gesture.name)) return;
+      openEyes();
+      gesture = null;
+      delete stage.dataset.gesture;
+      wake();
+    }
+    scheduleIdle(true);
   }
   function sync() {
     const active = visible && !quiet && !document.hidden && !reduced.matches && root.dataset.reducedMotion !== "true";
@@ -314,6 +526,7 @@ function cageTrackPortrait(host, clip, stage, intensity, pose) {
     if (!running) return stop();
     stage.removeAttribute("data-paused");
     look(0, 0);
+    scheduleIdle(true);
     blinkTimer = setTimeout(blink, 2500 + Math.random() * 2700);
   }
   function pause() {
@@ -324,13 +537,16 @@ function cageTrackPortrait(host, clip, stage, intensity, pose) {
   }
 
   const observer = new IntersectionObserver(([entry]) => { visible = entry.isIntersecting; sync(); });
+  updateActions();
+  const actions = new MutationObserver(updateActions);
+  actions.observe(preferences, { attributes: true, attributeFilter: ["data-disabled-actions"] });
   const motion = new MutationObserver(sync);
   motion.observe(root, { attributes: true, attributeFilter: ["data-reduced-motion"] });
   reduced.addEventListener("change", sync, { signal });
   document.addEventListener("visibilitychange", sync, { signal });
   host.addEventListener("pointermove", point, { signal, passive: true });
   host.addEventListener("pointerleave", relax, { signal, passive: true });
-  host.addEventListener("cage-portrait-greet", blink, { signal });
+  host.addEventListener("cage-portrait-greet", () => play("nod"), { signal });
   stage.toggleAttribute("data-paused", true);
   if (neck) {
     // Wait until the figure is decoded before hiding the static fallback.
@@ -346,12 +562,13 @@ function cageTrackPortrait(host, clip, stage, intensity, pose) {
     observer.observe(stage);
   }
   return {
-    pause,
+    pause, play,
     dispose() {
       events.abort();
       stop();
       clearTimeout(resumeTimer);
       observer.disconnect();
+      actions.disconnect();
       motion.disconnect();
       clip.remove();
       if (neck) host.removeAttribute("data-live-portrait");
