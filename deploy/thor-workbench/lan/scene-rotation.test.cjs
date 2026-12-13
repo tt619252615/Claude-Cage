@@ -72,30 +72,49 @@ test("progress resumes for the same user, manual changes reset it, and disabling
   assert.equal(env.mount("a", "herdr-snow").config.enabled, false);
 });
 
-test("elapsed time excludes idle, background, gallery and suspended intervals", () => {
+test("reading terminal output without input counts for the whole interval", () => {
+  const env = setup();
+  const session = env.mount();
+  session.configure(options);
+  const stop = env.trackSceneTime(session);
+  for (let i = 0; i < 299; i++) env.clock(1000);
+  assert.equal(session.current, "herdr-gpt");
+  assert.equal(session.remainingSeconds, 1);
+  env.clock(1000);
+  assert.notEqual(session.current, "herdr-gpt");
+  assert.equal(session.remainingSeconds, 300);
+  stop();
+  session.detach();
+});
+
+test("blur, background, gallery and suspended intervals pause the countdown", () => {
   const env = setup();
   const session = env.mount();
   session.configure(options);
   const stop = env.trackSceneTime(session);
   const seconds = count => { for (let i = 0; i < count; i++) env.clock(1000); };
+  seconds(180);
+  env.document.hasFocus = () => false;
+  env.window.dispatchEvent(new Event("blur"));
   seconds(600);
-  assert.equal(session.current, "herdr-gpt");
+  env.document.hasFocus = () => true;
+  env.window.dispatchEvent(new Event("focus"));
   env.document.hidden = true;
   env.document.dispatchEvent(new Event("visibilitychange"));
   seconds(600);
   env.document.hidden = false;
   env.document.dispatchEvent(new Event("visibilitychange"));
   env.clock(600000);
-  env.window.dispatchEvent(new Event("pointerdown"));
   env.document.querySelector = () => ({});
   seconds(65);
   env.document.querySelector = () => null;
-  env.window.dispatchEvent(new Event("keydown"));
   seconds(119);
   assert.equal(session.current, "herdr-gpt");
   seconds(1);
   assert.notEqual(session.current, "herdr-gpt");
   stop();
+  env.clock(5000);
+  assert.equal(session.remainingSeconds, 300);
   session.detach();
 });
 

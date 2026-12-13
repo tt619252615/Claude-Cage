@@ -107,20 +107,20 @@ function createSceneRotation(scenes, username) {
     attach, configure, advance, save,
     get config() { return config; },
     get current() { return current; },
+    get remainingSeconds() { return Math.ceil((config.minutes * 60000 - elapsed) / 1000); },
     get base() { return base; },
   };
 }
 
 function trackSceneTime(rotation) {
   const active = () => !document.hidden && document.hasFocus();
-  let last = performance.now(), activity = last, flush = last;
+  let last = performance.now(), flush = last;
   let focused = active();
   function tick() {
     const now = performance.now();
-    // Reject delayed ticks after system sleep. Reading counts for up to three
-    // minutes after input. No key values, targets or pointer positions are read.
+    // Reading agent output counts without input. Ignore delayed ticks after sleep.
     if (focused && now - last <= 10000 && !document.querySelector("dialog[open], .settings-page")) {
-      rotation.advance(Math.max(0, Math.min(now, activity + 180000) - last));
+      rotation.advance(now - last);
     }
     last = now;
     if (now - flush >= 15000) {
@@ -128,19 +128,11 @@ function trackSceneTime(rotation) {
       flush = now;
     }
   }
-  function touch() {
-    const now = performance.now();
-    if (now - activity > 180000) last = now;
-    activity = now;
-  }
   function focus() {
     tick();
     focused = active();
-    if (focused) touch();
-    else rotation.save();
+    if (!focused) rotation.save();
   }
-  const input = ["keydown", "pointerdown", "pointermove", "wheel", "touchstart"];
-  for (const name of input) window.addEventListener(name, touch, { capture: true, passive: true });
   window.addEventListener("focus", focus);
   window.addEventListener("blur", focus);
   window.addEventListener("pagehide", focus);
@@ -149,7 +141,6 @@ function trackSceneTime(rotation) {
   const timer = setInterval(tick, 1000);
   return () => {
     clearInterval(timer);
-    for (const name of input) window.removeEventListener(name, touch, true);
     window.removeEventListener("focus", focus);
     window.removeEventListener("blur", focus);
     window.removeEventListener("pagehide", focus);

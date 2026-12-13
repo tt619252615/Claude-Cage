@@ -110,6 +110,15 @@ function CageSceneGallery() {
         enabled.length ? "全部关闭" : "全部开启"),
       h("small", null, "前四项待机时轮换, 点头仅在点击插画时触发. 眨眼和呼吸不受影响."));
   }
+  function scheduleHint() {
+    const saved = rotation.config;
+    if (!options.enabled) return saved.enabled ? "保存后恢复手动选择的主题" : "仅在此浏览器生效";
+    if (!saved.enabled || options.minutes !== saved.minutes || options.scope !== saved.scope) {
+      return "前台阅读也计时, 保存后重新开始";
+    }
+    const left = rotation.remainingSeconds;
+    return "关闭图览后继续计时, 还剩 " + Math.floor(left / 60) + " 分 " + left % 60 + " 秒";
+  }
   function schedule() {
     if (!options) return null;
     return h("div", { className: "scene-schedule" },
@@ -122,8 +131,7 @@ function CageSceneGallery() {
       options.enabled && h("select", { "aria-label": "轮换范围", value: options.scope,
         onChange: e => edit({ scope: e.target.value }) },
         h("option", { value: "role" }, "当前角色"), h("option", { value: "all" }, "全部角色")),
-      h("small", null, options.enabled ? "按前台使用时长轮换, 空闲 3 分钟暂停" :
-        rotation.config.enabled ? "保存后恢复手动选择的主题" : "仅在此浏览器生效"));
+      h("small", null, scheduleHint()));
   }
   function group(isCompanion, label) {
     const group = scenes.filter(item => !!item.companion === isCompanion);
