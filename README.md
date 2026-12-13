@@ -18,6 +18,8 @@
 
 **Thor 工作台 v0.1.8-thor.2** 基于上游 v0.1.8, 提高了多 Agent 环境的任务上限, 并让 Herdr 的状态图标和标签栏跟随工作台主题. [下载 Linux x86_64 更新包](https://github.com/tt619252615/Claude-Cage/releases/tag/v0.1.8-thor.2) | [部署与维护说明](deploy/thor-workbench/README.md)
 
+**iPhone 接入 Herdr** 可在 Safari 查看终端, 翻译草稿和后台新建 Claude 或 Shell. 支持局域网直连和可选的 WireGuard 外网接入. [安装, 扫码和排障](deploy/thor-workbench/phone/README.md)
+
 ## 受够了 Anthropic
 
 作为一个只是想和 Claude 对话与合作的正常用户，受够了折腾各种 VPS，指纹浏览器，环境检测，面对封号的担惊受怕和财产损失。我们提出 **Claude Cage** 项目：**一个开箱即用的桌面程序，配置好自己的网络代理，集中管理隔离环境、时区语言和环境检查。**

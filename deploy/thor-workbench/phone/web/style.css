@@ -1,0 +1,140 @@
+:root {
+  color-scheme: dark;
+  --base: #101413;
+  --paper: #161b1a;
+  --panel: #202725;
+  --line: #333d39;
+  --ink: #ebefe9;
+  --muted: #a7b3ae;
+  --accent: #d9ed9c;
+  --warn: #ffca87;
+  --mono: "SFMono-Regular", "Menlo", "DejaVu Sans Mono", monospace;
+  font: 16px/1.45 "PingFang SC", "Helvetica Neue", "Noto Sans CJK SC", sans-serif;
+  color: var(--ink);
+  background: var(--base);
+}
+* { box-sizing: border-box }
+[hidden] { display: none !important }
+body { margin: 0; overscroll-behavior: none; overflow: hidden }
+button, input, textarea { color: inherit; font: inherit; border: 0; background: transparent; border-radius: 9px; padding: 0 }
+button { min-height: 44px; min-width: 38px; padding-inline: 9px; font-size: 14px; cursor: pointer; touch-action: manipulation; white-space: nowrap; -webkit-tap-highlight-color: transparent }
+button:disabled { opacity: .42; cursor: default }
+button:active:not(:disabled) { background: #3b4941 }
+button:focus-visible, input:focus-visible { outline: 2px solid var(--accent) }
+button.primary { font-weight: 650; color: #1a2914; background: var(--accent); padding-inline: 18px }
+button.primary:active:not(:disabled) { background: #b6d871 }
+button svg { width: 18px; height: 18px; stroke: currentColor; fill: none; stroke-width: 1.9; stroke-linecap: round; stroke-linejoin: round; flex: none }
+main {
+  height: 100dvh; width: min(100%, 900px); margin: auto; position: relative;
+  display: flex; flex-direction: column; overflow: hidden;
+  padding: env(safe-area-inset-top) env(safe-area-inset-right) 0 env(safe-area-inset-left);
+}
+header, #bar, .heading, .actions, #keys, #choose, #modes, #translate, .pane { display: flex; align-items: center }
+header, #bar, footer { background: var(--paper); flex: none }
+header { padding: 10px 14px; gap: 12px; border-bottom: 1px solid var(--line) }
+#choose { gap: 10px; text-align: left; flex: 1; min-width: 0; padding: 0 }
+#choose img { width: 36px }
+#choose span, .pane span { flex: 0 1 auto; min-width: 0 }
+b, small { display: block; text-overflow: ellipsis; overflow: hidden; white-space: nowrap }
+b { font-size: 16px; font-weight: 600 }
+small { font-size: 12px; color: var(--muted); margin-top: 1px }
+#modes { background: var(--base); padding: 3px; border-radius: 10px }
+#modes button { min-height: 34px; color: var(--muted); font-size: 13px }
+#modes [aria-pressed=true] { color: var(--ink); background: #313936; border-radius: 7px }
+#picker, #login { position: absolute; inset: env(safe-area-inset-top) env(safe-area-inset-right) 0 env(safe-area-inset-left); z-index: 3; overflow: auto; background: var(--paper); padding: 10px 18px calc(20px + env(safe-area-inset-bottom)) }
+.heading { gap: 10px; color: var(--accent) }
+.heading :first-child { margin-right: auto }
+#newTerminal { color: var(--accent); background: var(--panel) }
+#createPanel { margin-block: 10px; padding: 12px; background: var(--panel); border-radius: 12px }
+#createPanel small { white-space: normal; overflow-wrap: anywhere; margin-bottom: 10px }
+#createPanel button { flex: 1; padding-inline: 6px }
+#createStatus { padding-block: 10px; font-size: 14px; color: var(--warn) }
+.pane { width: 100%; padding: 13px 10px; text-align: left; justify-content: space-between; gap: 10px; border-radius: 0; border-bottom: 1px solid var(--line) }
+.pane.selected { background: var(--panel); border-radius: 10px }
+.pane i { font-style: normal; font-size: 12px; color: var(--accent) }
+.pane i[data-state=blocked], #status[data-state=blocked] { color: var(--warn) }
+#login { z-index: 4; padding: 12vh max(24px, (100% - 380px)/2) 24px }
+#login img { width: 56px }
+h1 { font-size: 26px; letter-spacing: -.5px }
+#login p, #login label { color: var(--muted); font-size: 15px; line-height: 1.7 }
+#login code, input { display: block; padding: 12px; background: var(--panel); margin: 8px 0 20px; border-radius: 9px; width: 100% }
+#login code { color: var(--accent) }
+#login button { width: 100% }
+#bar { font-size: 12px; padding: 0 9px 0 15px; color: var(--muted) }
+#bar button { min-height: 38px; font-size: 13px }
+#status { margin-right: auto; color: var(--accent); overflow: hidden; white-space: nowrap; text-overflow: ellipsis }
+#status::before { content: ""; display: inline-block; width: 7px; height: 7px; border-radius: 50%; background: currentColor; margin-right: 7px }
+#bar [aria-pressed=true] { color: var(--accent) }
+#output { min-width: 0; min-height: 0; flex: 1; overflow: auto; overscroll-behavior: contain; position: relative; padding: 12px; -webkit-text-size-adjust: 100%; overflow-anchor: none }
+pre { margin: 0; font: var(--size,13px)/1.55 var(--mono); tab-size: 4; color: #dbe4dc; width: max-content; min-width: 100% }
+pre.wrap { width: 100%; white-space: break-spaces; overflow-wrap: anywhere }
+pre.wrap .rule { display: inline-block; max-width: 100%; overflow: hidden; white-space: pre; vertical-align: top }
+pre.wrap .gap { display: inline-block; max-width: 15%; overflow: hidden; white-space: pre; vertical-align: top }
+#messages { line-height: 1.65; font-size: calc(var(--size,13px) + 3px); white-space: pre-wrap; overflow-wrap: anywhere }
+article { padding: 6px 3px; margin: 6px 0 20px }
+article.user { background: #263424; margin-left: 9%; border-radius: 14px 14px 4px 14px; padding: 12px 14px }
+article small { color: var(--accent); margin-bottom: 4px }
+#bottom { position: absolute; right: 14px; background: var(--accent); color: var(--base); box-shadow: 0 3px 12px #10141370 }
+footer { padding: 0 10px max(10px, env(safe-area-inset-bottom)); border-top: 1px solid var(--line); max-height: 58%; overflow: auto }
+#notice { color: var(--warn); font-size: 13px; padding: 7px 4px 1px; overflow-wrap: anywhere }
+#keys { justify-content: space-between; gap: 2px; padding-block: 3px; overflow-x: auto }
+#keys button { flex: 1; font: 14px var(--mono); padding-inline: 4px; min-width: 31px; color: #d4ded7 }
+#keys button:last-child { color: var(--accent); flex: 1.55 }
+#composer { border-radius: 15px; padding: 4px 7px 7px; background: var(--panel); border: 1px solid var(--line) }
+#composer:focus-within { border-color: #809169 }
+textarea { width: 100%; padding: 6px; display: block; resize: none; outline: none; font-size: 16px; line-height: 1.4 }
+textarea::placeholder { color: var(--muted) }
+#preview { border-top: 1px solid var(--line); margin-block: 3px }
+#preview .heading { font-size: 13px; padding-left: 6px }
+#preview button { min-height: 36px; color: var(--muted); font-size: 13px }
+.actions { gap: 6px; margin-top: 4px }
+#translate { gap: 6px; color: var(--accent); margin-right: auto }
+#fill { color: #ced8d0 }
+#interrupt { margin-right: auto; color: var(--warn) }
+@media (max-height: 540px) {
+  header { padding-block: 3px }
+  footer { max-height: 65%; padding-bottom: 4px }
+  #keys button, .actions button { min-height: 36px }
+  #draft { height: 38px }
+  #english { height: 54px }
+}
+
+/* Theme choices stay on this browser. Only the terminal and chat share the illustration. */
+:root.themed {
+  --base: var(--theme-base);
+  --paper: color-mix(in srgb, var(--base) 94%, var(--theme-accent));
+  --panel: color-mix(in srgb, var(--base) 90%, var(--theme-accent));
+  --ink: var(--theme-ink);
+  --line: color-mix(in srgb, var(--base) 74%, var(--theme-accent));
+  --muted: color-mix(in srgb, var(--base) 25%, var(--ink));
+  --accent: color-mix(in srgb, var(--theme-accent) 78%, var(--ink));
+}
+:root.light { color-scheme: light; --warn: #89360a }
+.themed button.primary { color: var(--base) }
+.themed button:active:not(:disabled), .themed #modes [aria-pressed=true], .themed article.user { background: var(--line); color: var(--ink) }
+.themed button.primary:active:not(:disabled) { background: var(--ink); color: var(--base) }
+.themed pre, .themed #keys button:not(:last-child), .themed #fill { color: var(--ink) }
+.themed #composer:focus-within { border-color: var(--accent) }
+.themed :is(pre,article) { text-shadow: 0 1px 3px var(--base),0 0 5px var(--base) }
+#stage { display: flex; min-width: 0; min-height: 0; flex: 1; position: relative; isolation: isolate }
+#art { position: absolute; inset: 0; z-index: -1; overflow: hidden; opacity: var(--density,0); pointer-events: none }
+#art img, #scenePreview img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover }
+#art img.figure, #scenePreview img.figure { object-fit: contain; object-position: right bottom; left: auto; width: 85% }
+#art::after { content: ""; position: absolute; inset: 0; background: linear-gradient(100deg, var(--base) -22%, transparent 88%) }
+#choose #avatar { flex: none; width: 36px; height: 36px; border-radius: 11px; background-color: var(--panel); overflow: hidden }
+#avatar.portrait img { display: none }
+#scenes { color: var(--accent); font-weight: 600 }
+#gallery { width: min(420px, 94vw); max-height: 92dvh; padding: 6px 16px 16px; border-radius: 20px; color: var(--ink); background: var(--paper); border: 1px solid var(--line); overscroll-behavior: contain }
+#gallery::backdrop { background: #070c13a8 }
+#gallery button { font-size: 14px }
+#gallery .heading { padding-block: 4px }
+#scenePreview { position: relative; overflow: hidden; border-radius: 12px; aspect-ratio: 16/9; display: grid; place-items: center; font: 16px var(--mono); box-shadow: inset 0 -4px var(--sample) }
+#sceneLabel { margin: 12px 0; font-weight: 600; font-size: 16px }
+#gallery .themeRow { display: flex; gap: 6px; align-items: center; margin-bottom: 12px; font-size: 14px }
+.themeRow button, .themeRow select { flex: 1; background: var(--panel); min-width: 0; min-height: 44px; border-radius: 9px; font: inherit; color: inherit; border: 1px solid var(--line); padding: 0 6px }
+#group { flex: 0 0 36% }
+.themeRow select { font-size: 16px }
+.themeRow [aria-pressed=true] { color: var(--accent); border-color: currentColor }
+#density input { flex: 1; min-width: 0; padding: 0; height: 36px; accent-color: var(--accent) }
+#percent { width: 38px; text-align: right; font-variant-numeric: tabular-nums }
+#applyTheme { width: 100% }

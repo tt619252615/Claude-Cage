@@ -1,0 +1,18 @@
+[Unit]
+Description=WireGuard access to the Cage phone UI only
+After=network-online.target cage-phone.service
+
+[Service]
+ExecStart=%h/.local/bin/cage-phone-vpn serve
+Environment=PATH=/run/current-system/sw/bin:/usr/local/bin:/usr/bin:/usr/sbin:/sbin:/bin
+RuntimeDirectory=cage-phone-vpn
+RuntimeDirectoryMode=0700
+NoNewPrivileges=true
+UMask=0077
+LimitCORE=0
+Restart=on-failure
+RestartSec=5
+MemoryMax=256M
+
+[Install]
+WantedBy=default.target

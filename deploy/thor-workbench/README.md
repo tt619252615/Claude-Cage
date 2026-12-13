@@ -2,6 +2,10 @@
 
 这套部署以 Claude-Cage 0.1.8 (9a35a1452cc8) 为基线. 标准 Cage 后端继续监听回环地址, 由独立 HTTPS 入口接入局域网. Herdr 0.9.5 继续管理终端和 Agent, 网页只负责渲染标签的图标与动效.
 
+### 在 iPhone 上继续操作 Herdr
+
+已能从局域网登录且客机正在运行 Herdr 时, 在仓库根目录执行 `bash deploy/thor-workbench/phone/install.sh`, 再运行 `cage-phone` 扫码登录. 入口使用独立的 17779 端口. [手机安装和外网接入指南](phone/README.md) 包含前置条件, 翻译输入, 后台新建终端, WireGuard 配对与超时排查.
+
 ### 使用 v0.1.8-thor.2 更新包
 
 [下载更新包和 SHA256SUMS](https://github.com/tt619252615/Claude-Cage/releases/tag/v0.1.8-thor.2). 适用于已有 Cage 0.1.8 的 Linux x86_64 主机. 新部署请从第 1 节开始.

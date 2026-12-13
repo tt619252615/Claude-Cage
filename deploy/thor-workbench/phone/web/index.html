@@ -1,0 +1,134 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta
+      name="viewport"
+      content="width=device-width,initial-scale=1,viewport-fit=cover,interactive-widget=resizes-content"
+    />
+    <meta name="theme-color" content="#161b1a" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <link rel="icon" href="/icon.svg" />
+    <title>Herdr / Cage</title>
+    <link rel="stylesheet" href="/style.css" />
+    <script src="/themes.js" defer></script>
+    <script src="/app.js" defer></script>
+  </head>
+  <body>
+    <main>
+      <header>
+        <button id="choose" aria-label="选择窗格" aria-expanded="false">
+          <span id="avatar"><img src="/icon.svg" alt="" /></span
+          ><span><b id="title">Herdr</b><small id="subtitle">Cage</small></span
+          ><svg viewBox="0 0 24 24"><path d="m6 9 6 6 6-6" /></svg>
+        </button>
+        <div id="modes">
+          <button id="raw" aria-pressed="true">终端</button
+          ><button id="chat" aria-pressed="false">对话</button>
+        </div>
+      </header>
+      <section id="picker" hidden>
+        <div class="heading">
+          <strong>选择窗格</strong>
+          <button id="newTerminal" aria-expanded="false" aria-controls="createPanel">+ 新建终端</button>
+          <button id="close">收起</button>
+        </div>
+        <div id="createPanel" hidden>
+          <small id="createLocation"></small>
+          <div class="actions">
+            <button class="primary" id="newClaude">新建 Claude</button>
+            <button id="newShell">普通 Shell</button>
+          </div>
+        </div>
+        <div id="createStatus" role="status" hidden></div>
+        <div id="panes"></div>
+      </section>
+      <section id="login" hidden>
+        <img src="/icon.svg" alt="" />
+        <h1>连接 Herdr</h1>
+        <p id="reason"></p>
+        <code>cage-phone</code>
+        <label for="ticket">也可以粘贴完整链接</label>
+        <input
+          type="password"
+          autocomplete="off"
+          autocapitalize="off"
+          id="ticket"
+          placeholder="https://.../#..."
+        />
+        <button class="primary" id="connect">连接工作台</button>
+      </section>
+      <div id="bar">
+        <span id="status" role="status">正在连接</span><button id="scenes" hidden>换景</button
+        ><button id="wrap" aria-pressed="true" title="切换自动折行和原始行宽">适宽</button
+        ><button id="zoomOut" aria-label="缩小字号">A-</button
+        ><button id="zoomIn" aria-label="放大字号">A+</button>
+      </div>
+      <div id="stage">
+        <div id="art" aria-hidden="true"></div>
+        <section id="output" tabindex="0" aria-label="窗格输出">
+          <pre id="terminal" class="wrap"></pre>
+          <div id="messages" hidden></div>
+        </section>
+      </div>
+      <button id="bottom" hidden>回到底部 ↓</button>
+      <footer>
+        <div id="notice" role="status" hidden></div>
+        <div id="keys" aria-label="终端按键">
+          <button data-key="Esc">Esc</button><button data-key="Tab">Tab</button
+          ><button data-key="Left">←</button><button data-key="Up">↑</button><button data-key="Down">↓</button
+          ><button data-key="Right">→</button><button data-key="Backspace" aria-label="退格">⌫</button
+          ><button data-key="Enter">Enter</button>
+        </div>
+        <div id="composer">
+          <textarea
+            id="draft"
+            aria-label="输入草稿"
+            rows="2"
+            placeholder="输入中文, 翻译后可编辑英文"
+            maxlength="8000"
+          ></textarea>
+          <div id="preview" hidden>
+            <div class="heading">
+              <label for="english">英文预览</label><button id="copy">复制英文</button
+              ><button id="discard">用原文</button>
+            </div>
+            <textarea id="english" rows="3" aria-label="编辑英文" spellcheck="false"></textarea>
+          </div>
+          <div class="actions">
+            <button id="interrupt" data-key="ctrl+c" hidden>Ctrl+C</button>
+            <button id="translate">
+              <svg viewBox="0 0 24 24">
+                <path d="M2 5h12M8 2v3m4 0c-1 6-5 10-10 12m3-9c1 3 3 5 6 7m1 6 5-13 5 13m-8-4h6" /></svg
+              >翻译
+            </button>
+            <button id="fill">仅填入</button>
+            <button class="primary" id="send">发送</button>
+          </div>
+        </div>
+      </footer>
+      <dialog id="gallery" aria-labelledby="galleryTitle">
+        <div class="heading">
+          <strong id="galleryTitle">换景</strong><button id="cancelTheme">取消</button>
+        </div>
+        <div id="scenePreview" aria-hidden="true"></div>
+        <div id="sceneLabel"></div>
+        <div class="themeRow">
+          <button id="follow">跟随 Cage</button>
+          <button id="original">手机原色</button>
+          <button id="random">换一张</button>
+        </div>
+        <div class="themeRow">
+          <select id="group" aria-label="主题分组"></select>
+          <select id="scene" aria-label="选择主题"></select>
+        </div>
+        <div class="themeRow" id="density">
+          <label for="strength">背景浓度</label>
+          <input id="strength" type="range" min="0" max="50" step="5" />
+          <output id="percent" for="strength"></output>
+        </div>
+        <button class="primary" id="applyTheme">应用到手机</button>
+      </dialog>
+    </main>
+  </body>
+</html>

@@ -1,0 +1,14 @@
+[Unit]
+Description=Herdr mobile terminal for Cage
+After=cage-lan.service network-online.target
+
+[Service]
+ExecStart=%h/.local/bin/cage-phone-server
+Restart=on-failure
+RestartSec=5
+NoNewPrivileges=true
+UMask=0077
+Environment=PATH=/run/current-system/sw/bin:/usr/local/bin:/usr/bin:/usr/sbin:/sbin:/bin
+
+[Install]
+WantedBy=default.target

@@ -1,0 +1,16 @@
+#!/usr/bin/env bash
+set -euo pipefail
+address=$(jq -er '.listen | split(":")[0]' "$HOME/.config/cage-launcher/lan.json")
+ticket=$("${CAGE_CLI:-claude-cage}" server-entry --json | jq -er '.ticket | select(type == "string" and length > 0)')
+link="https://$address:17779/#$ticket"
+if [[ -t 1 ]]; then
+  printf '请在 60 秒内用 iPhone 相机扫码, 请勿分享一次性链接.\n'
+  qr=$(command -v qrencode || true)
+  if [[ -z "$qr" ]]; then
+    for path in /nix/store/*-qrencode-*-bin/bin/qrencode; do
+      if [[ -x "$path" ]]; then qr=$path; break; fi
+    done
+  fi
+  if [[ -n "$qr" ]]; then printf %s "$link" | "$qr" -t UTF8 -m 2 || true; fi
+fi
+printf '%s\n' "$link"
