@@ -9,7 +9,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/sylvinus/agent-vm/internal/guestprofile"
+	"github.com/Lee-xeo/Claude-Cage/internal/guestprofile"
 )
 
 type deviceObservation struct {
@@ -239,7 +239,7 @@ import json, os, pwd, socket, subprocess
 account=pwd.getpwuid(os.getuid())
 result={'hostname':socket.gethostname(),'username':account.pw_name,'home':account.pw_dir,'audio_name':'','audio_description':''}
 try:
-    text=subprocess.run(['pactl','--server=unix:/run/cage-audio/native','-f','json','list','sinks'],capture_output=True,text=True,timeout=3,check=True).stdout
+    text=subprocess.run(['pactl','--server=unix:/run/audio-output/native','-f','json','list','sinks'],capture_output=True,text=True,timeout=3,check=True).stdout
     sinks=json.loads(text)
     if len(sinks)==1:
         result['audio_name']=str(sinks[0].get('name',''))[:120]
@@ -281,12 +281,10 @@ func (s *Server) deviceCheck(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	report := deviceCheckReport{Target: in.Target, CheckedAt: time.Now(), Checks: []deviceCheckItem{}}
-	if s.macosGuest == nil && s.windowsGuest == nil {
-		if data, e := s.guest(ctx, deviceSystemProbe); e == nil {
-			var machine deviceSystemObservation
-			if json.Unmarshal(data, &machine) == nil && publicDeviceText(machine.Hostname, 255) && publicDeviceText(machine.Username, 64) && publicDeviceText(machine.Home, 128) && publicDeviceText(machine.AudioName, 120) && publicDeviceText(machine.AudioDescription, 128) {
-				report.System = &machine
-			}
+	if data, e := s.guest(ctx, deviceSystemProbe); e == nil {
+		var machine deviceSystemObservation
+		if json.Unmarshal(data, &machine) == nil && publicDeviceText(machine.Hostname, 255) && publicDeviceText(machine.Username, 64) && publicDeviceText(machine.Home, 128) && publicDeviceText(machine.AudioName, 120) && publicDeviceText(machine.AudioDescription, 128) {
+			report.System = &machine
 		}
 	}
 	if report.System != nil && p != nil {
@@ -344,27 +342,6 @@ func (s *Server) deviceCheck(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) deviceDesktopState(ctx context.Context) (*claudeDesktopState, error) {
 	var state claudeDesktopState
-	if s.windowsGuest != nil {
-		err := s.windowsDesktopRequest(ctx, "status", nil, &state)
-		return &state, err
-	}
-	if s.macosGuest != nil {
-		data, err := s.guest(ctx, `test -d /Applications/Claude.app && printf 'installed\n'; /usr/bin/pgrep -x Claude >/dev/null && printf 'running\n'; /usr/bin/defaults read /Applications/Claude.app/Contents/Info CFBundleShortVersionString 2>/dev/null || true`)
-		if err != nil {
-			return nil, err
-		}
-		lines := strings.Fields(string(data))
-		for _, line := range lines {
-			if line == "installed" {
-				state.Installed = true
-			} else if line == "running" {
-				state.Running = true
-			} else if regexp.MustCompile(`^[0-9]+(?:\.[0-9]+){1,4}$`).MatchString(line) {
-				state.Version = line
-			}
-		}
-		return &state, nil
-	}
 	data, err := s.guestQuick(ctx, claudeDesktopSnapshot)
 	if err != nil {
 		return nil, err

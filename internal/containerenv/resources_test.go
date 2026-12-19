@@ -6,7 +6,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/lima-vm/lima/v2/pkg/guestidentity"
+	"github.com/Lee-xeo/Claude-Cage/shared/guestidentity"
 )
 
 const cgroupMount = "698 756 0:25 / /sys/fs/cgroup rw,relatime - cgroup2 none rw\n"

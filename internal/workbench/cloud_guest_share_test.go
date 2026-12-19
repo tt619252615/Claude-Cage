@@ -9,6 +9,8 @@ import (
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/Lee-xeo/Claude-Cage/internal/desktopclient"
 )
 
 // A client project has no directory on the cloud host. It must be usable by
@@ -26,7 +28,7 @@ func TestGuestClientMountActivationAndRevocation(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	path := clientMountRoot + "/" + strings.Repeat("b", 32)
+	path := desktopclient.ClientMountRoot + "/" + strings.Repeat("b", 32)
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	mount := &guestClientMount{ctx: ctx}
@@ -43,8 +45,8 @@ func TestGuestClientMountActivationAndRevocation(t *testing.T) {
 	if err != nil || cwd != path {
 		t.Fatalf("default terminal workspace = %q, %v", cwd, err)
 	}
-	if !strings.HasPrefix(terminalScript(cwd, "claude", "claude"), "cd "+path+" &&") ||
-		!strings.HasPrefix(managedClaudeTerminalScript(cwd, "claude", "default", "sub", false), "cd "+path+" &&") {
+	if !strings.HasPrefix(terminalScript(cwd, "claude", "claude", ""), "cd "+path+" &&") ||
+		!strings.HasPrefix(managedClaudeTerminalScript(cwd, "claude", "default", "sub", false, ""), "cd "+path+" &&") {
 		t.Fatal("CLI would launch outside the mounted workspace")
 	}
 	after, err := os.ReadFile(prefsFile)

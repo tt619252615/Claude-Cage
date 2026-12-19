@@ -3,12 +3,30 @@ package main
 import (
 	"context"
 	"encoding/json"
-	"github.com/sylvinus/agent-vm/internal/cage"
-	"github.com/sylvinus/agent-vm/internal/guestos"
-	"github.com/sylvinus/agent-vm/internal/managedproxy"
+	"errors"
+	"fmt"
+	"github.com/Lee-xeo/Claude-Cage/internal/cage"
+	"github.com/Lee-xeo/Claude-Cage/internal/managedproxy"
 	"os"
 	"path/filepath"
 )
+
+var (
+	checkProxyInterfaceBinding = managedproxy.CheckInterfaceBinding
+	probeProxyExitIP           = cage.ProbeExitIP
+)
+
+func checkProxyTransport(ctx context.Context, profile string, cfg cage.Config) error {
+	if err := checkProxyInterfaceBinding(ctx, profile); err != nil && !errors.Is(err, os.ErrNotExist) {
+		var stale *managedproxy.StaleInterfaceError
+		if errors.As(err, &stale) {
+			return fmt.Errorf("%w（可运行 cage proxy-start 重新绑定）", err)
+		}
+		return err
+	}
+	_, err := probeProxyExitIP(ctx, cfg)
+	return err
+}
 
 func proxyCommand(command, profile string, cfg cage.Config) error {
 	if command == "proxy-stop" {
@@ -18,22 +36,30 @@ func proxyCommand(command, profile string, cfg cage.Config) error {
 		return managedproxy.Stop(profile)
 	}
 	p, err := managedproxy.Applied(profile, cfg.ProxyURL, cfg.ProxyRevision)
+	if errors.Is(err, managedproxy.ErrLocalProxyNode) {
+		closeErr := closeManagedGates(profile)
+		_, runtimeErr := managedproxy.BoundInterface(filepath.Join(managedproxy.Dir(profile), "config.yaml"))
+		if errors.Is(runtimeErr, managedproxy.ErrLocalProxyNode) {
+			return errors.Join(err, closeErr, managedproxy.Stop(profile))
+		}
+		return errors.Join(err, closeErr)
+	}
 	if err != nil {
 		return err
 	}
-	name, err := managedproxy.PhysicalInterface(context.Background())
+	name, err := managedproxy.EgressInterface(context.Background(), profile)
 	if err != nil {
 		_ = closeManagedGates(profile)
 		return err
 	}
-	bound, _ := managedproxy.BoundInterface(filepath.Join(managedproxy.Dir(profile), "config.yaml"))
-	if bound == name && managedproxy.Running(context.Background(), profile, p) {
+	if managedproxy.BindingMatches(filepath.Join(managedproxy.Dir(profile), "config.yaml"), name) && managedproxy.Running(context.Background(), profile, p) {
 		return nil
 	}
 	if err = closeManagedGates(profile); err != nil {
 		return err
 	}
 	p.Revision = managedproxy.Token()
+	p.GuestDNS, p.BootstrapDNS = cfg.DNSEndpoints(), cfg.BootstrapEndpoints()
 	cfg.ProxyRevision = p.Revision
 	if err = p.Save(profile); err != nil {
 		return err
@@ -83,12 +109,5 @@ func managedGateFiles(profile string) ([]string, error) {
 	files, _ := filepath.Glob(filepath.Join(profile, "state", "lima", "*", "cage-gate.json"))
 	containers, _ := filepath.Glob(filepath.Join(profile, "state", "container", "*", "cage-gate.json"))
 	files = append(files, containers...)
-	binding, err := guestos.LoadWindowsProfile(profile)
-	if err != nil {
-		return nil, err
-	}
-	if binding != nil {
-		files = append(files, filepath.Join(binding.InstanceDirectory, "cage-gate.json"))
-	}
 	return files, nil
 }

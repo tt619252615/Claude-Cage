@@ -8,7 +8,7 @@ import (
 	"errors"
 	"io"
 
-	"github.com/sylvinus/agent-vm/internal/mounts/spec"
+	"github.com/Lee-xeo/Claude-Cage/internal/mounts/spec"
 )
 
 // ErrNotFound is returned for a VM that does not exist.
@@ -21,6 +21,10 @@ var ErrNameTooLong = errors.New("VM name too long")
 // ErrUnmountable is returned by Edit for a share the backend would read as
 // another path than the one given.
 var ErrUnmountable = errors.New("a share the backend cannot take as written")
+
+// DirectoryProbeFailure identifies an inconclusive guest probe in CLI output
+// consumed by the workbench.
+const DirectoryProbeFailure = "could not verify directory access in VM"
 
 // ErrLimaOverrides is returned while the backend's own config would add to
 // what agent-vm sets for every VM (Lima's _config/default.yaml and
@@ -57,6 +61,9 @@ type Instance struct {
 	// for tools that connect to the VM.
 	SSHConfig    string
 	VMType, Arch string
+	// DiskFormat is the format of the VM's disk ("qcow2", "raw", "asif"),
+	// from Get on a VM not running; empty before the backend made the disk.
+	DiskFormat string
 	// MountType is the backend's name for how the shares reach the guest,
 	// empty for its default.
 	MountType string
@@ -69,6 +76,26 @@ type Instance struct {
 	Orphaned bool
 }
 
+// DiskFromOtherDriver reports whether the VM's disk was made by another
+// driver than VMType, the one that would start it now. Lima's vz makes raw or
+// ASIF disks and takes no other; its QEMU keeps the qcow2 image the templates
+// download. The driver follows the build of agent-vm (the Intel one on Apple
+// Silicon runs QEMU, the Apple Silicon one vz), and the image's architecture
+// with it, so a disk the other driver made also has the other architecture
+// (#1653). The other drivers, and a VM without a disk yet, report false.
+func (i *Instance) DiskFromOtherDriver() bool {
+	if i.DiskFormat == "" {
+		return false
+	}
+	switch i.VMType {
+	case "vz":
+		return i.DiskFormat != "raw" && i.DiskFormat != "asif"
+	case "qemu":
+		return i.DiskFormat != "qcow2"
+	}
+	return false
+}
+
 // Mount is a host folder shared with the guest.
 type Mount = spec.Mount
 
@@ -76,7 +103,7 @@ type Mount = spec.Mount
 type SSHFS = spec.SSHFS
 
 // ReverseSSHFS is the mount type whose shares the host serves over SFTP,
-// which is where readonlyNames are enforced.
+// confining each mount to its host directory.
 const ReverseSSHFS = "reverse-sshfs"
 
 // Settings change a VM. A zero field is left as it is.
@@ -93,9 +120,8 @@ type Settings struct {
 
 	// noEphemeralPorts: see ephemeralPorts.
 	noEphemeralPorts bool
-	// Refresh the cloud-init timezone on cold starts of an existing virtual Mac.
-	macOSTimezone  string
-	macOSInstaller *bool
+	// noImplicitPortForwards leaves only explicit forwards on a Cage VM.
+	noImplicitPortForwards bool
 }
 
 // ephemeralPorts is the guest kernel's range for the ports a program gets
@@ -104,6 +130,19 @@ type Settings struct {
 // servers...), and each would land on the host's loopback with a
 // notification.
 var ephemeralPorts = [2]int{32768, 60999}
+
+// hostToolsPort is where programs in the guest reach the tools served by the
+// host, over a forward made from the host. Never forwarded back: that would
+// only open the same port on the host's loopback, leading through the guest
+// to where it started.
+var hostToolsPort = [2]int{18962, 18962}
+
+// guestOnlyPorts are the guest's own services on its loopback that only
+// programs in the guest use: the editor (code-server, 18080) and the web
+// VNC client (websockify, 16080). Never forwarded: the host reaches neither
+// through its own loopback, and a forward would only hold that port on the
+// host, or fail when something there already holds it.
+var guestOnlyPorts = [][2]int{{16080, 16080}, {18080, 18080}}
 
 // ShellOpts is a command run in a running VM.
 type ShellOpts struct {

@@ -20,6 +20,8 @@ import {
   isRemoteClient,
   runtimeURL,
 } from "./client-context.mjs";
+import { translate, useTranslation } from "./interface-language.mjs";
+import { nativeChooserMatches, runNativeDesktopChooser } from "./desktop-file-routing.mjs";
 
 export function useDownloadNotifications(
   downloads = [],
@@ -33,6 +35,8 @@ export function useDownloadNotifications(
     queue = useRef(Promise.resolve());
   useEffect(() => {
     for (const item of downloads) {
+      const sharedBrowserFile = item.target !== "desktop" && item.state === "saved" &&
+        item.path && !isRemoteClient();
       if (
         ["downloading", "saving"].includes(item.state) ||
         (item.target === "desktop" &&
@@ -41,26 +45,28 @@ export function useDownloadNotifications(
         observed.current.add(item.id);
       if (item.state === "failed" && previous.current.get(item.id)?.state !== "failed")
         onStatus(
-          `“${item.name}”未能保存：${item.error || "请在下载列表中重试"}`,
+          translate("“{0}”未能保存：{1}", item.name, item.error ? translate(item.error) : translate("请在下载列表中重试")),
         );
       if (
-        item.target === "desktop" &&
+        (item.target === "desktop" || sharedBrowserFile) &&
+        item.autoPrompt !== false &&
         observed.current.has(item.id) &&
         previous.current.get(item.id)?.state !== item.state
       ) {
         if (item.state === "downloading")
-          onStatus(`正在下载“${item.name}”，可在浏览器右上角的下载列表查看`);
+          onStatus(translate("正在下载“{0}”，可在浏览器右上角的下载列表查看", item.name));
         if (item.state === "saved")
-          onStatus(`“${item.name}”已保存到下载暂存目录`);
+          onStatus(translate("“{0}”已保存到下载暂存目录", item.name));
       }
       if (item.openError && previous.current.get(item.id)?.openError !== item.openError)
-        onStatus(`“${item.name}”${item.openError}`);
+        onStatus(`“${item.name}”${item.openError}`, "error");
       if (
         nativeAvailable() &&
         !uploading &&
+        item.autoPrompt !== false &&
         observed.current.has(item.id) &&
         !prompted.current.has(item.id) &&
-        (item.state === "saved" ||
+        ((item.state === "saved" && !sharedBrowserFile) ||
           (item.target !== "desktop" &&
             item.state === "failed" &&
             item.retryable))
@@ -68,7 +74,7 @@ export function useDownloadNotifications(
         prompted.current.add(item.id);
         queue.current = queue.current
           .then(() => saveDownload(item))
-          .catch((error) => onStatus(error.message));
+          .catch((error) => onStatus(error.message, "error"));
       }
     }
     previous.current = new Map(downloads.map((item) => [item.id, { state: item.state, openError: item.openError }]));
@@ -81,7 +87,9 @@ function desktopFilesPollDelay(failures, windowVisible) {
   return Math.min((windowVisible ? 1500 : 4500) * 2 ** Math.min(failures, 4), 15000);
 }
 
-export function useDesktopFiles(ready, onStatus, desktopVisible, windowVisible = true) {
+// nativeDesktops lists the desktop IDs on screen whose choosers the native
+// bridge may answer (see nativeChooserDesktops); null answers none.
+export function useDesktopFiles(ready, onStatus, nativeDesktops, windowVisible = true) {
   const connection = getClientContext().connection_id;
   const windowShown = useRef(windowVisible);
   windowShown.current = windowVisible;
@@ -91,8 +99,13 @@ export function useDesktopFiles(ready, onStatus, desktopVisible, windowVisible =
     if (windowVisible) wake.current?.();
   }, [windowVisible]);
   const [files, setFiles] = useState({ uploads: [], downloads: [] });
-  const viewVisible = useRef(desktopVisible);
-  viewVisible.current = desktopVisible;
+  const viewDesktops = useRef(nativeDesktops);
+  viewDesktops.current = nativeDesktops;
+  const desktopsKey = nativeDesktops?.join(",") || "";
+  useEffect(() => {
+    // A chooser already pending for the desktop just shown opens at once.
+    if (desktopsKey) wake.current?.();
+  }, [desktopsKey]);
   const status = useRef(onStatus);
   status.current = onStatus;
   useEffect(() => {
@@ -103,7 +116,7 @@ export function useDesktopFiles(ready, onStatus, desktopVisible, windowVisible =
     let disposed = false,
       timer,
       failures = 0;
-    const handled = new Set();
+    const handled = new Map();
     let polling = false;
     const poll = async () => {
       polling = true;
@@ -116,30 +129,19 @@ export function useDesktopFiles(ready, onStatus, desktopVisible, windowVisible =
             downloads: value.downloads || [],
           });
         for (const request of value.uploads || []) {
-          if (disposed || !viewVisible.current || !nativeAvailable()) break;
-          if (request.directory || (request.kind && request.kind !== "chooser") || handled.has(request.id)) continue;
-          const body = { target: "desktop", id: request.id };
-          try {
-            assertConnection(connection);
-            const selection = await native("chooseUploadFiles", { multiple: request.multiple });
-            assertConnection(connection);
-            if (selection.canceled) {
-              await api("/input/files/cancel", body);
-            } else {
-              await native("uploadHostFiles", { ...body, selection: selection.fileSelection });
-              await api("/input/files/finish", body);
-              status.current?.("所选文件已交给 Claude Desktop");
-            }
-          } catch (error) {
-            assertConnection(connection);
-            await api("/input/files/cancel", body);
-            status.current?.(error.message);
-          }
-          handled.add(request.id);
+          if (disposed || !nativeAvailable()) break;
+          if (request.directory || (request.kind && request.kind !== "chooser") || handled.get(request.id) === "done") continue;
+          // Re-read for each request: the view may change while a chooser is open.
+          if (!nativeChooserMatches(request, viewDesktops.current)) continue;
+          const state = await runNativeDesktopChooser({
+            request, state: handled.get(request.id), connection, assertConnection, native, api,
+            onStatus: message => { if (!disposed) status.current?.(message); },
+          });
+          handled.set(request.id, state);
         }
         for (const request of value.opens || []) {
           if (disposed || handled.has(request.id)) continue;
-          handled.add(request.id);
+          handled.set(request.id, "done");
           try {
             assertConnection(connection);
             if (!nativeAvailable()) {
@@ -154,7 +156,7 @@ export function useDesktopFiles(ready, onStatus, desktopVisible, windowVisible =
             }
             await native("desktopFileAction", { id: request.id });
           } catch (error) {
-            if (!disposed) status.current?.(error.message);
+            if (!disposed) status.current?.(error.message, "error");
           }
         }
       } catch (error) {
@@ -212,6 +214,7 @@ export function BrowserDownloads({
   menu = false,
   anchorRef,
 }) {
+  const tr = useTranslation();
   const remote = isRemoteClient();
   const panelId = useId();
   const trigger = useRef(),
@@ -311,16 +314,16 @@ export function BrowserDownloads({
             : "icon-button browser-download-button"
         }
         role={menu ? "menuitem" : undefined}
-        aria-label="浏览器下载"
+        aria-label={tr("浏览器下载")}
         aria-haspopup="dialog"
         aria-expanded={open}
         aria-controls={open ? panelId : undefined}
-        title={failed ? "有下载需要处理，点击查看" : "下载文件"}
+        title={failed ? tr("有下载需要处理，点击查看") : tr("下载文件")}
         onClick={() => setOpen((value) => !value)}
       >
         <ArrowDownToLine size={16} />
         {failed && !menu && <span className="browser-download-warning" aria-hidden="true" />}
-        {menu && <span>下载</span>}
+        {menu && <span>{tr("下载")}</span>}
       </button>
       {open &&
         createPortal(
@@ -329,15 +332,15 @@ export function BrowserDownloads({
             id={panelId}
             className="browser-download-panel"
             role="dialog"
-            aria-label="下载文件"
+            aria-label={tr("下载文件")}
             data-browser-dialog
           >
             <header className="browser-download-heading">
-              <h2>下载</h2>
+              <h2>{tr("下载")}</h2>
               <button
                 className="icon-button"
-                aria-label="关闭面板"
-                title="关闭下载"
+                aria-label={tr("关闭面板")}
+                title={tr("关闭下载")}
                 onClick={() => {
                   setOpen(false);
                   (anchorRef?.current || trigger.current)?.focus();
@@ -350,8 +353,8 @@ export function BrowserDownloads({
               {!items.length && (
                 <div className="browser-download-empty">
                   <ArrowDownToLine size={28} />
-                  <strong>暂无下载</strong>
-                  <p>下载的文件会显示在这里。</p>
+                  <strong>{tr("暂无下载")}</strong>
+                  <p>{tr("下载的文件会显示在这里。")}</p>
                 </div>
               )}
               {items.map((item) => (
@@ -366,8 +369,8 @@ export function BrowserDownloads({
                     <p className="download-status">
                       <span className="download-state">
                         {item.localSaved
-                          ? "已保存到本机"
-                          : labels[item.state] || "状态待确认"}
+                          ? tr("已保存到本机")
+                          : labels[item.state] ? tr(labels[item.state]) : tr("状态待确认")}
                         {item.state === "downloading" &&
                           item.totalBytes > 0 &&
                           ` · ${Math.min(100, Math.floor((item.receivedBytes / item.totalBytes) * 100))}%`}
@@ -376,8 +379,8 @@ export function BrowserDownloads({
                         <span className="download-path" title={item.path}>
                           {remote
                             ? item.localSaved
-                              ? "本机："
-                              : "云端："
+                              ? tr("本机：")
+                              : tr("云端：")
                             : ""}
                           {item.path}
                         </span>
@@ -385,7 +388,7 @@ export function BrowserDownloads({
                     </p>
                     {item.state === "downloading" && (
                       <progress
-                        aria-label={`${item.name} 下载进度`}
+                        aria-label={tr("{0} 下载进度", (item.name))}
                         value={
                           item.totalBytes > 0 ? item.receivedBytes : undefined
                         }
@@ -413,7 +416,7 @@ export function BrowserDownloads({
                             }}
                           >
                             <Save size={13} />
-                            {retrying === item.id ? "正在保存…" : "另存为…"}
+                            {retrying === item.id ? tr("正在保存…") : tr("另存为…")}
                           </button>
                         )}
                         {nativeAvailable() &&
@@ -430,8 +433,8 @@ export function BrowserDownloads({
                                   : "icon-button download-reveal"
                               }
                               key={operation}
-                              aria-label={label}
-                              title={label}
+                              aria-label={tr(label)}
+                              title={tr(label)}
                               onClick={async () => {
                                 try {
                                   await native("browserDownloadAction", {
@@ -446,7 +449,7 @@ export function BrowserDownloads({
                               {operation === "reveal" ? (
                                 <FolderOpen size={16} />
                               ) : (
-                                label
+                                tr(label)
                               )}
                             </button>
                           ))}
@@ -475,7 +478,29 @@ export function BrowserDownloads({
                               }
                             }}
                           >
-                            {retrying === item.id ? "正在重试…" : "重试保存"}
+                            {retrying === item.id ? tr("正在重试…") : tr("重试保存")}
+                          </button>
+                        )}
+                        {item.retryable && item.target !== "desktop" && (
+                          <button
+                            className="download-text-action"
+                            disabled={!ready || Boolean(retrying)}
+                            onClick={async () => {
+                              setRetrying(`discard:${item.id}`);
+                              try {
+                                await api("/browser/download-discard", {
+                                  id: item.id,
+                                });
+                              } catch (error) {
+                                onStatus(error.message);
+                              } finally {
+                                setRetrying("");
+                              }
+                            }}
+                          >
+                            {retrying === `discard:${item.id}`
+                              ? tr("正在丢弃…")
+                              : tr("丢弃文件")}
                           </button>
                         )}
                       </div>

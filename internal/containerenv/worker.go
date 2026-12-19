@@ -17,15 +17,15 @@ import (
 	"time"
 
 	"al.essio.dev/pkg/shellescape"
+	"github.com/Lee-xeo/Claude-Cage/internal/cage"
+	"github.com/Lee-xeo/Claude-Cage/internal/host"
+	"github.com/Lee-xeo/Claude-Cage/internal/paths"
 	"github.com/lima-vm/sshocker/pkg/reversesshfs"
-	"github.com/sylvinus/agent-vm/internal/cage"
-	"github.com/sylvinus/agent-vm/internal/host"
-	"github.com/sylvinus/agent-vm/internal/paths"
 	"golang.org/x/crypto/ssh"
 	"golang.org/x/crypto/ssh/knownhosts"
 )
 
-const guestHelper = "/usr/local/lib/cage-runtime"
+const guestHelper = "/usr/local/lib/container-runtime"
 
 type networkRecord struct {
 	ContainerID     string `json:"container_id"`
@@ -39,6 +39,54 @@ type networkRecord struct {
 }
 
 var errSharedDirectoryChanged = errors.New("下载目录与运行中的文件共享不一致，请保存工作后完整停止并重新启动环境；文件和登录状态会保留")
+
+// The detached worker logs to a private file. Pass only the failed stage
+// back to the parent, never arbitrary SSH stderr or an earlier log entry.
+var ErrShareStartup = errors.New("容器文件共享连接失败")
+
+const shareStartupExitCode = 74
+
+func NetworkWorkerExitCode(err error) int {
+	if err == nil {
+		return 0
+	}
+	if errors.Is(err, ErrShareStartup) {
+		return shareStartupExitCode
+	}
+	return 1
+}
+
+func workerStartupError(err error) error {
+	var exit *exec.ExitError
+	if errors.As(err, &exit) && exit.ExitCode() == shareStartupExitCode {
+		return ErrShareStartup
+	}
+	if err == nil {
+		err = io.ErrUnexpectedEOF
+	}
+	return fmt.Errorf("容器网络服务退出，请查看容器网络日志: %w", err)
+}
+
+// NeedsNetworkRecovery identifies a container left running when its
+// worker exited before publishing a working file share. A live gate, a
+// rejected request or an unreadable record is not evidence of an exit.
+func (r *Runtime) NeedsNetworkRecovery(ctx context.Context, state State) bool {
+	if !state.Running || state.Ready || !state.ResourcesVerified || !state.MountsReady {
+		return false
+	}
+	for _, name := range []string{"network.json", "cage-running.json"} {
+		if _, err := os.Lstat(filepath.Join(r.InstanceDir(), name)); !errors.Is(err, os.ErrNotExist) {
+			return false
+		}
+	}
+	client, err := cage.OpenGateClient(r.InstanceDir())
+	if err != nil {
+		return errors.Is(err, os.ErrNotExist)
+	}
+	// A normal worker shutdown removes its socket but leaves its record.
+	_, err = client.Status(ctx)
+	return errors.Is(err, cage.ErrGateNotListening)
+}
 
 func (r *Runtime) networkState(ctx context.Context, containerID string) (networkRecord, error) {
 	path := filepath.Join(r.InstanceDir(), "network.json")
@@ -126,7 +174,7 @@ func (r *Runtime) Start(ctx context.Context, configPath string, log io.Writer) e
 		if err := r.updateResources(ctx, inspection.State.ContainerID); err != nil {
 			return err
 		}
-		if _, err := r.output(ctx, "start", inspection.State.ContainerID); err != nil {
+		if err := r.startExisting(ctx, inspection.State.ContainerID, log); err != nil {
 			return err
 		}
 	}
@@ -184,7 +232,7 @@ func (r *Runtime) Start(ctx context.Context, configPath string, log io.Writer) e
 	for {
 		select {
 		case err := <-done:
-			return fmt.Errorf("容器网络服务退出，请查看容器网络日志: %w", err)
+			return workerStartupError(err)
 		case <-ctx.Done():
 			_ = command.Process.Kill()
 			<-done
@@ -282,7 +330,7 @@ func (r *Runtime) ServeNetwork(ctx context.Context, configPath string) error {
 	sharedDirectory := cage.EnvironmentDir(r.profile)
 	shareDone, stopShare, err := r.shareEnvironment(ctx, client, sharedDirectory)
 	if err != nil {
-		return err
+		return fmt.Errorf("%w: %w", ErrShareStartup, err)
 	}
 	defer stopShare()
 	sshListener, err := net.Listen("tcp4", "127.0.0.1:0")
@@ -423,13 +471,13 @@ func (r *Runtime) shareEnvironment(ctx context.Context, client *ssh.Client, work
 	if err := host.EnsurePrivateDir(workspace); err != nil {
 		return nil, nil, err
 	}
-	quoted := shellescape.Quote(workspace)
+	mount := NewShareMount(r.profile, workspace)
 	prepare, err := client.NewSession()
 	if err != nil {
 		return nil, nil, err
 	}
 	interrupt := context.AfterFunc(ctx, func() { _ = prepare.Close() })
-	err = prepare.Run("if mountpoint -q " + quoted + "; then fusermount3 -uz " + quoted + "; fi; sudo mkdir -p " + quoted + " && sudo chown \"$(id -u):$(id -g)\" " + quoted)
+	err = prepare.Run(mount.Prepare())
 	interrupt()
 	prepare.Close()
 	if err != nil {
@@ -466,7 +514,7 @@ func (r *Runtime) shareEnvironment(ctx context.Context, client *ssh.Client, work
 		return nil, nil, err
 	}
 	session.Stderr = os.Stderr
-	if err = session.Start("exec sshfs " + shellescape.Quote(":"+workspace) + " " + quoted + " -o slave,allow_other,cache=no,nodev,nosuid"); err != nil {
+	if err = session.Start(mount.Command(workspace, ShareOptions)); err != nil {
 		session.Close()
 		return nil, nil, err
 	}
@@ -504,6 +552,9 @@ func (r *Runtime) shareEnvironment(ctx context.Context, client *ssh.Client, work
 			return nil, nil, errors.New("容器项目共享验证超时")
 		case err := <-done:
 			stop()
+			if err == nil {
+				err = io.ErrUnexpectedEOF
+			}
 			return nil, nil, fmt.Errorf("容器项目共享失败: %w", err)
 		case <-time.After(150 * time.Millisecond):
 		}

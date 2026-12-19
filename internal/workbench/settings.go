@@ -3,7 +3,6 @@ package workbench
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"net"
 	"net/http"
@@ -13,25 +12,20 @@ import (
 	"strings"
 	"time"
 
-	"github.com/sylvinus/agent-vm/internal/cage"
-	"github.com/sylvinus/agent-vm/internal/exitpolicy"
-	"github.com/sylvinus/agent-vm/internal/host"
-	"github.com/sylvinus/agent-vm/internal/mobilelink"
-	"github.com/sylvinus/agent-vm/internal/mounts"
-	"github.com/sylvinus/agent-vm/internal/paths"
+	"github.com/Lee-xeo/Claude-Cage/internal/cage"
+	"github.com/Lee-xeo/Claude-Cage/internal/controlapi"
+	"github.com/Lee-xeo/Claude-Cage/internal/desktopclient"
+	"github.com/Lee-xeo/Claude-Cage/internal/exitpolicy"
+	"github.com/Lee-xeo/Claude-Cage/internal/managedproxy"
+	"github.com/Lee-xeo/Claude-Cage/internal/mobilelink"
+	"github.com/Lee-xeo/Claude-Cage/internal/mounts"
+	"github.com/Lee-xeo/Claude-Cage/internal/paths"
 )
 
-type Preferences struct {
-	BalancedDisplay       bool   `json:"balanced_display"`
-	ProjectFileCache      bool   `json:"project_file_cache"`
-	MobileRelay           string `json:"mobile_relay,omitempty"`
-	Workspace             string `json:"workspace"`
-	BrowserHomeURL        string `json:"browser_home_url"`
-	ClaudeTerminalCommand string `json:"claude_terminal_command"`
-	Keyboard              string `json:"keyboard"`
-	Clock12Hour           bool   `json:"clock_12_hour"`
-	AutoTimezone          bool   `json:"auto_timezone"`
-	AutoLanguage          bool   `json:"auto_language"`
+type Preferences = controlapi.Preferences
+
+func locationOptions(p Preferences) exitpolicy.LookupOptions {
+	return exitpolicy.LookupOptions{IPInfoFallback: p.LocationIPInfoFallback}
 }
 
 const defaultBrowserHomeURL = "https://www.bing.com/"
@@ -90,7 +84,7 @@ func (s *Server) prepareEnvironment() error {
 	if err := os.MkdirAll(path, 0700); err != nil {
 		return err
 	}
-	path, err = validateWorkspace(path, s.profile)
+	path, err = desktopclient.ValidateWorkspace(path, s.profile)
 	if err != nil {
 		return err
 	}
@@ -100,8 +94,18 @@ func (s *Server) prepareEnvironment() error {
 	}
 	if p.Workspace != "" && record.IdentityDirectory != "" && paths.Equal(paths.Host(p.Workspace), paths.Host(record.IdentityDirectory)) {
 		// A private legacy directory cannot remain an authorized project.
-		if _, err := validateWorkspace(p.Workspace, s.profile); err != nil {
+		if _, err := desktopclient.ValidateWorkspace(p.Workspace, s.profile); err != nil {
 			p.Workspace = ""
+		}
+	}
+	if p.Workspace == "" {
+		if saved, err := s.readSharedProjects(); err == nil {
+			for _, candidate := range saved.Paths {
+				if valid, err := desktopclient.ValidateWorkspace(candidate, s.profile); err == nil {
+					p.Workspace = valid
+					break
+				}
+			}
 		}
 	}
 	if err := writePrivate(filepath.Join(s.profile, "workbench.json"), p); err != nil {
@@ -113,77 +117,56 @@ func (s *Server) prepareEnvironment() error {
 	return nil
 }
 
-type Settings struct {
-	Preferences
-	DNSURL          string          `json:"dns_url"`
-	Timezone        string          `json:"timezone"`
-	Locale          string          `json:"locale"`
-	BrowserLanguage string          `json:"browser_language"`
-	ExitPolicy      cage.ExitPolicy `json:"exit_policy"`
-}
+type Settings = controlapi.Settings
 type Location struct {
-	IP                       string    `json:"ip"`
-	Country                  string    `json:"country"`
-	CountryCode              string    `json:"country_code"`
-	Region                   string    `json:"region"`
-	RegionCode               string    `json:"region_code,omitempty"`
-	SuggestedLocale          string    `json:"suggested_locale,omitempty"`
-	SuggestedBrowserLanguage string    `json:"suggested_browser_language,omitempty"`
-	City                     string    `json:"city"`
-	Timezone                 string    `json:"timezone"`
-	CheckedAt                time.Time `json:"checked_at"`
+	IP                       string                       `json:"ip"`
+	Country                  string                       `json:"country"`
+	CountryCode              string                       `json:"country_code"`
+	Region                   string                       `json:"region"`
+	RegionCode               string                       `json:"region_code,omitempty"`
+	SuggestedLocale          string                       `json:"suggested_locale,omitempty"`
+	SuggestedBrowserLanguage string                       `json:"suggested_browser_language,omitempty"`
+	City                     string                       `json:"city"`
+	Timezone                 string                       `json:"timezone"`
+	CheckedAt                time.Time                    `json:"checked_at"`
+	Network                  *exitpolicy.NetworkDetails   `json:"network,omitempty"`
+	IPClassification         *exitpolicy.IPClassification `json:"ip_classification,omitempty"`
 }
 type savedProfile struct {
 	Config      cage.Config `json:"config"`
 	Preferences Preferences `json:"preferences"`
 }
 
-func writePrivate(path string, v any) error {
-	b, err := json.MarshalIndent(v, "", "  ")
-	if err != nil {
-		return err
+func writePrivate(path string, v any) error { return desktopclient.WritePrivate(path, v) }
+
+func nonNil(list []string) []string {
+	if list == nil {
+		return []string{}
 	}
-	if err = host.EnsurePrivateDir(filepath.Dir(path)); err != nil {
-		return err
-	}
-	f, err := os.CreateTemp(filepath.Dir(path), ".cage-write-*")
-	if err != nil {
-		return err
-	}
-	defer os.Remove(f.Name())
-	if err = host.ProtectFile(f.Name()); err == nil {
-		_, err = f.Write(append(b, '\n'))
-	}
-	if err == nil {
-		err = f.Sync()
-	}
-	closeErr := f.Close()
-	if err != nil {
-		return err
-	}
-	if closeErr != nil {
-		return closeErr
-	}
-	return os.Rename(f.Name(), path)
+	return list
 }
+
 func settingsView(c cage.Config, p Preferences) Settings {
 	if p.MobileRelay == mobilelink.OfficialRelay {
 		p.MobileRelay = ""
 	}
 	p.BrowserHomeURL = browserHomeURL(p)
 	p.ClaudeTerminalCommand = claudeTerminalCommand(p)
-	return Settings{Preferences: p, DNSURL: c.DNSURL, Timezone: c.Timezone, Locale: c.Locale, BrowserLanguage: c.BrowserLanguage, ExitPolicy: c.ExitPolicy.Normalized()}
+	return Settings{Preferences: p, DNSURL: c.DNSURL, DNSFallbackURLs: nonNil(c.DNS.FallbackURLs()), DNSPublicFallback: c.DNS.PublicFallback, DNSBootstrapURLs: nonNil(c.DNS.BootstrapURLs()), Timezone: c.Timezone, Locale: c.Locale, BrowserLanguage: c.BrowserLanguage, ExitPolicy: c.ExitPolicy.Normalized()}
 }
 func proposedSettings(input Settings, old cage.Config, profile string) (cage.Config, Preferences, error) {
 	if input.ExitPolicy == (cage.ExitPolicy{}) {
 		input.ExitPolicy = old.ExitPolicy
 	}
-	c := cage.Config{ProxyURL: old.ProxyURL, ProxyRevision: old.ProxyRevision, DNSURL: input.DNSURL, Timezone: input.Timezone, Locale: input.Locale, BrowserLanguage: input.BrowserLanguage, ExitPolicy: input.ExitPolicy.Normalized()}
+	c := cage.Config{ProxyURL: old.ProxyURL, ProxyRevision: old.ProxyRevision, DNSURL: input.DNSURL, DNS: cage.NewDNSOptions(input.DNSFallbackURLs, input.DNSBootstrapURLs, input.DNSPublicFallback), TLSClientHelloSplit: input.TLSClientHelloSplit, Timezone: input.Timezone, Locale: input.Locale, BrowserLanguage: input.BrowserLanguage, ExitPolicy: input.ExitPolicy.Normalized()}
 	if err := c.Validate(); err != nil {
 		return c, input.Preferences, err
 	}
 	if input.Keyboard != "mac" && input.Keyboard != "native" {
 		return c, input.Preferences, errors.New("请选择 Mac 或原生 Linux 按键习惯")
+	}
+	if input.DebianMirror != "" && !cage.ValidDebianMirror(input.DebianMirror) {
+		return c, input.Preferences, errors.New("Debian 软件源只能选择官方源优先、指定国内镜像优先或固定官方源")
 	}
 	p := input.Preferences
 	p.MobileRelay = strings.TrimSuffix(strings.TrimSpace(p.MobileRelay), "/")
@@ -194,13 +177,18 @@ func proposedSettings(input Settings, old cage.Config, profile string) (cage.Con
 		return c, p, errors.New("Claude 终端命令必须为一行，且不超过 4096 字节")
 	}
 	p.ClaudeTerminalCommand = claudeTerminalCommand(p)
+	egress, egressErr := managedproxy.NormalizeEgressInterface(p.EgressInterface)
+	if egressErr != nil {
+		return c, p, egressErr
+	}
+	p.EgressInterface = egress
 	p.BrowserHomeURL = strings.TrimSpace(browserHomeURL(p))
 	home, e := url.Parse(p.BrowserHomeURL)
 	if e != nil || home == nil || (home.Scheme != "https" && home.Scheme != "http") || home.Hostname() == "" || home.User != nil {
 		return c, p, errors.New("浏览器默认网站必须是完整的 HTTP 或 HTTPS 网址，且不能包含用户名或密码")
 	}
 	if p.Workspace != "" {
-		workspace, err := validateWorkspace(p.Workspace, profile)
+		workspace, err := desktopclient.ValidateWorkspace(p.Workspace, profile)
 		if err != nil {
 			return c, p, err
 		}
@@ -208,55 +196,26 @@ func proposedSettings(input Settings, old cage.Config, profile string) (cage.Con
 	}
 	return c, p, nil
 }
-func validateWorkspace(path, profile string) (string, error) {
-	home, _ := os.UserHomeDir()
-	if strings.HasPrefix(path, "~/") {
-		path = filepath.Join(home, path[2:])
+
+// mountableEnvironmentDir refuses an environment directory Lima cannot share
+// with the guest. The CLI refuses it too, but only when it starts the VM after
+// setup, and its reason never reaches the window. The directory follows the
+// configuration directory, so a Windows account name with a space is enough.
+func mountableEnvironmentDir(dir string) error {
+	why, bad := mounts.Unmountable(paths.Host(dir))
+	if !bad {
+		return nil
 	}
-	abs, err := filepath.Abs(path)
-	if err != nil {
-		return "", errors.New("项目路径无效")
+	reason := "Lima 无法把它共享进环境（" + why + "）"
+	if strings.HasPrefix(why, "contains whitespace") {
+		reason = "路径含有空格，Lima 无法把它共享进环境"
 	}
-	abs, err = paths.Resolve(abs)
-	if err != nil {
-		return "", errors.New("项目目录不存在或无法访问")
-	}
-	st, err := os.Stat(abs)
-	if err != nil || !st.IsDir() {
-		return "", errors.New("请选择一个项目文件夹")
-	}
-	if realHome, err := paths.Resolve(home); err == nil {
-		home = realHome
-	}
-	if executable, e := os.Executable(); e == nil {
-		if real, e := paths.Resolve(executable); e == nil && cage.StorageContains(abs, real) {
-			return "", errors.New("不能共享正在运行的工作台程序所在目录。请将安装版 Cage 放在项目外，并重启控制服务后选择此项目。")
-		}
-	}
-	if mounts.UnderName(filepath.ToSlash(abs), nil) {
-		return "", errors.New("请选择项目根目录，不要共享 Git 等版本控制元数据目录")
-	}
-	if paths.Equal(abs, home) || filepath.Dir(abs) == abs {
-		return "", errors.New("请选择具体项目，不要共享主目录、Cage 配置或包含配置的上级目录")
-	}
-	private, err := privateProjectDirectories(profile)
-	if err != nil {
-		return "", err
-	}
-	for _, dir := range private {
-		if cage.StoragePathsOverlap(abs, dir) {
-			return "", errors.New("Cage 配置、环境存储、迁移备份及其上级目录不能共享给虚拟机")
-		}
-	}
-	if err := validateHostProjectData(abs, profile); err != nil {
-		return "", err
-	}
-	return abs, nil
+	return errors.New("Cage 的内部传输目录 " + dir + " " + reason + "。该目录位于 Cage 配置目录旁，用户目录含空格（例如 Windows 账户名含空格）时就会出现。请把 Cage 配置目录移到不含空格的路径后再启动，步骤见故障排查文档“用户目录含空格时环境无法启动”。")
 }
 
 // probeLocation uses the same fail-closed transport as the VM. No host resolver,
 // environment proxy, or direct fallback participates, including redirects.
-func probeLocation(ctx context.Context, c cage.Config) (Location, error) {
+func probeLocation(ctx context.Context, c cage.Config, options exitpolicy.LookupOptions) (Location, error) {
 	ip, err := cage.ProbeExitIP(ctx, c)
 	if err != nil {
 		return Location{}, err
@@ -264,7 +223,7 @@ func probeLocation(ctx context.Context, c cage.Config) (Location, error) {
 	if state, message := exitpolicy.CheckExitCountry(ip, nil); state == cage.CheckFailed {
 		return Location{IP: ip, CheckedAt: time.Now()}, errors.New(message)
 	}
-	loc, err := probeLocationForIP(ctx, c, ip)
+	loc, err := probeLocationForIP(ctx, c, ip, options)
 	if err != nil {
 		return Location{IP: ip, CheckedAt: time.Now()}, err
 	}
@@ -277,15 +236,15 @@ func probeLocation(ctx context.Context, c cage.Config) (Location, error) {
 
 // All exit modes need country evidence. Manual locale settings only control
 // whether the observed timezone/language is applied to the environment.
-func probeEnvironmentLocation(ctx context.Context, c cage.Config, _ Preferences) (Location, error) {
-	return probeLocation(ctx, c)
+var probeEnvironmentLocation = func(ctx context.Context, c cage.Config, p Preferences) (Location, error) {
+	return probeLocation(ctx, c, locationOptions(p))
 }
 
 func (l Location) exitLocation() cage.ExitLocation {
 	return cage.ExitLocation{IP: l.IP, CountryCode: l.CountryCode, Region: l.Region, City: l.City}
 }
 
-func probeLocationForIP(ctx context.Context, c cage.Config, ip string) (Location, error) {
+func probeLocationForIP(ctx context.Context, c cage.Config, ip string, options exitpolicy.LookupOptions) (Location, error) {
 	address := net.ParseIP(ip)
 	if address == nil {
 		return Location{}, errors.New("出口地址无效")
@@ -297,5 +256,5 @@ func probeLocationForIP(ctx context.Context, c cage.Config, ip string) (Location
 	transport := &http.Transport{Proxy: nil, DialContext: e.DialContext, ForceAttemptHTTP2: true}
 	defer transport.CloseIdleConnections()
 	client := &http.Client{Transport: transport, Timeout: 8 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return errors.New("redirect refused") }}
-	return lookupLocation(ctx, client, address)
+	return lookupLocation(ctx, client, address, options)
 }

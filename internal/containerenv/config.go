@@ -1,6 +1,7 @@
 package containerenv
 
 import (
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -11,7 +12,8 @@ import (
 	"regexp"
 	"strings"
 
-	"github.com/sylvinus/agent-vm/internal/host"
+	"github.com/Lee-xeo/Claude-Cage/internal/cage"
+	"github.com/Lee-xeo/Claude-Cage/internal/host"
 )
 
 const profileLabel = "cn.cage.profile"
@@ -29,6 +31,7 @@ type Runtime struct {
 	profile  string
 	config   Config
 	identity string
+	scopes   func(context.Context) (containerScopes, error) // nil: host user systemd
 }
 
 var imageIDPattern = regexp.MustCompile(`^(?:sha256:|[a-zA-Z0-9][a-zA-Z0-9./:_-]*@sha256:)[a-f0-9]{64}$`)
@@ -55,7 +58,14 @@ func (c Config) Validate() error {
 	return nil
 }
 
+// Configured selects the runtime for this profile. A running cloud-only
+// controller still owns its container if the configuration file vanishes.
+// Its callers must load the file or report an unknown runtime state.
 func Configured(profile string) bool {
+	return cage.ContainerOnly || configExists(profile)
+}
+
+func configExists(profile string) bool {
 	_, err := os.Lstat(filepath.Join(profile, "container.json"))
 	return !os.IsNotExist(err)
 }
@@ -103,7 +113,7 @@ func Configure(profile string, config Config) (*Runtime, error) {
 	}
 	// Changing a runtime would strand the full persistent filesystem. Require
 	// an explicit migration path rather than silently creating another one.
-	if Configured(profile) {
+	if configExists(profile) {
 		existing, err := Load(profile)
 		if err != nil {
 			return nil, err

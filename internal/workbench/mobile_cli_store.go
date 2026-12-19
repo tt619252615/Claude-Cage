@@ -12,9 +12,9 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/Lee-xeo/Claude-Cage/internal/cliconversation"
+	"github.com/Lee-xeo/Claude-Cage/internal/host"
 	"github.com/google/uuid"
-	"github.com/sylvinus/agent-vm/internal/cliconversation"
-	"github.com/sylvinus/agent-vm/internal/host"
 )
 
 const (
@@ -24,16 +24,20 @@ const (
 )
 
 type mobileSummary struct {
-	AccountID     string    `json:"account_id,omitempty"`
-	AccountLabel  string    `json:"account_label,omitempty"`
-	Generation    string    `json:"generation"`
-	ID            string    `json:"id"`
-	Workspace     string    `json:"workspace"`
+	AccountID    string `json:"account_id,omitempty"`
+	AccountLabel string `json:"account_label,omitempty"`
+	Generation   string `json:"generation"`
+	ID           string `json:"id"`
+	Workspace    string `json:"workspace"`
+	// Worktree is the Claude Code worktree name this session was started in.
+	// Its files stay in the project's .claude/worktrees/<name> directory.
+	Worktree      string    `json:"worktree,omitempty"`
 	Title         string    `json:"title"`
 	CustomTitle   string    `json:"custom_title,omitempty"`
 	Pinned        bool      `json:"pinned"`
 	Active        bool      `json:"active"`
 	Running       bool      `json:"running"`
+	Paused        bool      `json:"paused,omitempty"`
 	ClaudeDesktop bool      `json:"claude_desktop,omitempty"`
 	MetadataSet   bool      `json:"metadata_set"`
 	Deleted       bool      `json:"deleted,omitempty"`
@@ -178,6 +182,9 @@ func (record *mobileRecord) snapshot() mobileSession {
 	}
 	view.mediaWorkingDir = record.GuestWorkspace
 	view.TerminalAvailable = record.Terminal
+	if record.Terminal {
+		view.Running = record.TerminalRunning
+	}
 	view.DesktopTerminalID = record.TerminalID
 	if record.CustomTitle != "" {
 		view.Title = record.CustomTitle
@@ -274,6 +281,7 @@ func (m *mobileCLIStore) summaries(profile string, granted map[string]bool, arch
 			summary.Active = run.record.turnActive()
 		}
 		summary.Running = m.running[id]
+		summary.Paused = summary.Running && summary.Paused && !summary.Archived
 		summary.ClaudeDesktop = summary.Running && m.desktop[id]
 		if granted[summary.Workspace] && !summary.Deleted && summary.Archived == archived {
 			if summary.CustomTitle != "" {

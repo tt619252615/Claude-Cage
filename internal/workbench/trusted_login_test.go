@@ -11,8 +11,11 @@ import (
 	"path/filepath"
 	"runtime"
 	"strconv"
+	"strings"
 	"testing"
 	"time"
+
+	"github.com/Lee-xeo/Claude-Cage/internal/desktopclient"
 )
 
 func TestTrustedLocalLifecycle(t *testing.T) {
@@ -198,7 +201,7 @@ func TestTrustedLocalUnlockIsPrivateToDesktop(t *testing.T) {
 		t.Fatalf("session cookie alone changed profile: %d", response.Code)
 	}
 	req, _ := http.NewRequest("GET", s.origin, nil)
-	req.AddCookie(&http.Cookie{Name: s.cookieName() + "-desktop", Value: trustedViewProof(s.token)})
+	req.AddCookie(&http.Cookie{Name: s.cookieName() + "-desktop", Value: desktopclient.TrustedViewProof(s.token)})
 	if !s.hasTrustedView(req) {
 		t.Fatal("local launcher proof was refused")
 	}
@@ -220,15 +223,15 @@ func TestTrustedLocalDesktopEntryAndWorkload(t *testing.T) {
 	workload.origin = "http://localhost:" + strconv.Itoa(port)
 	server.Start()
 	defer server.Close()
-	record := controlFile{Port: port, PID: os.Getpid(), Token: workload.token}
+	record := desktopclient.ControlFile{Port: port, PID: os.Getpid(), Token: workload.token}
 	if err = writePrivate(filepath.Join(workload.profile, "control.json"), record); err != nil {
 		t.Fatal(err)
 	}
-	c, err := openController(workload.profile)
+	c, err := desktopclient.OpenController(workload.profile)
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer c.close()
+	defer c.Close()
 	life := t.Context()
 	bootstrap, cancel := context.WithTimeout(life, 5*time.Second)
 	defer cancel()
@@ -239,10 +242,10 @@ func TestTrustedLocalDesktopEntryAndWorkload(t *testing.T) {
 	}
 	defer session.Close()
 	gateway := testServer(t)
-	gateway.remote = newDesktopGateway(gateway.profile, local)
-	d := gateway.remote.desktop
-	d.active = &desktopTarget{id: d.generation, mode: "local", ctx: life, session: session}
-	body, _ := json.Marshal(trustedLoginRequest{Action: "create", ConnectionID: d.generation})
+	gateway.remote = desktopclient.NewDesktopGateway(gateway.profile, local)
+	d := gateway.remote.Desktop
+	d.Active = &desktopclient.DesktopTarget{Id: d.Generation, Mode: "local", Ctx: life, Session: session}
+	body, _ := json.Marshal(desktopclient.TrustedLoginRequest{Action: "create", ConnectionID: d.Generation})
 	w := request(gateway, "POST", "/api/client/trusted-login", gateway.origin, string(body), true)
 	if w.Code != http.StatusConflict || workload.account.view().Exists {
 		t.Fatalf("fresh profile bypassed registration: %d %s", w.Code, w.Body.String())
@@ -258,20 +261,20 @@ func TestTrustedLocalDesktopEntryAndWorkload(t *testing.T) {
 	if err = workload.account.trustedLogin("create", "", filepath.Join(base, "Cage", "trusted-local")); err != nil {
 		t.Fatal(err)
 	}
-	read := gatewayRequest(gateway, "/api/account", d.generation)
+	read := gatewayRequest(gateway, "/api/account", d.Generation)
 	var view accountView
 	if read.Code != 200 || json.Unmarshal(read.Body.Bytes(), &view) != nil || !view.Unlocked || !view.TrustedLocal {
 		t.Fatalf("local gateway cannot see unlocked account: %s", read.Body.String())
 	}
 	workload.account.lock()
-	body, _ = json.Marshal(trustedLoginRequest{Action: "resume", ConnectionID: d.generation})
+	body, _ = json.Marshal(desktopclient.TrustedLoginRequest{Action: "resume", ConnectionID: d.Generation})
 	w = request(gateway, "POST", "/api/client/trusted-login", gateway.origin, string(body), true)
 	if w.Code != http.StatusOK || !workload.account.view().Unlocked {
 		t.Fatalf("local resume failed: %d %s", w.Code, w.Body.String())
 	}
 	// Existing password accounts use the same launcher path on every platform.
 	for _, action := range []string{"protect", "enable"} {
-		body, _ = json.Marshal(trustedLoginRequest{Action: action, Password: "first-password", ConnectionID: d.generation})
+		body, _ = json.Marshal(desktopclient.TrustedLoginRequest{Action: action, Password: "first-password", ConnectionID: d.Generation})
 		w = request(gateway, "POST", "/api/client/trusted-login", gateway.origin, string(body), true)
 		if w.Code != http.StatusOK {
 			t.Fatalf("password account %s: %d %s", action, w.Code, w.Body.String())
@@ -282,9 +285,78 @@ func TestTrustedLocalDesktopEntryAndWorkload(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	body, _ = json.Marshal(trustedLoginRequest{Action: "resume", ConnectionID: d.generation})
+	body, _ = json.Marshal(desktopclient.TrustedLoginRequest{Action: "resume", ConnectionID: d.Generation})
 	w = request(gateway, "POST", "/api/client/trusted-login", gateway.origin, string(body), true)
 	if w.Code != http.StatusOK || !workload.account.viewFor(true).Unlocked || workload.account.viewFor(false).Unlocked {
 		t.Fatalf("password account did not resume privately after reload: %d %s", w.Code, w.Body.String())
+	}
+}
+
+func TestLegacyPasswordlessWorkspaceReturnsActionableMobileState(t *testing.T) {
+	s := testServer(t)
+	a, err := loadLocalAccount(s.profile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.account = a
+	devices := t.TempDir()
+	if err = a.trustedLogin("create", "", devices); err != nil {
+		t.Fatal(err)
+	}
+	proof := randomToken()
+	s.phones.mu.Lock()
+	s.phones.slots = []*phoneSlot{{
+		record:    phoneRecord{ID: "phone-1", Lookup: "lookup"},
+		roomProof: proof,
+		roomCtx:   context.Background(),
+	}}
+	s.phones.mu.Unlock()
+
+	if _, state := a.accessStateFor(false, true); state != accountAccessDesktopOnly {
+		t.Fatalf("expected desktop-only state for legacy passwordless workspace, got %v", state)
+	}
+	if _, allowed := a.accessFor(false, true); allowed {
+		t.Fatal("legacy passwordless workspace must not grant phone access")
+	}
+
+	got := phoneRequestForTest(t, s, "GET", "/api/mobile/cli/projects", "", proof)
+	if got.Code != http.StatusLocked || got.Header().Get("X-Cage-Recovery") != "desktop-account-mobile-access" || !strings.Contains(got.Body.String(), "免密码本机工作区") || !strings.Contains(got.Body.String(), "设置账户密码") {
+		t.Fatalf("expected actionable legacy workspace prompt, got %d header=%q body=%q", got.Code, got.Header().Get("X-Cage-Recovery"), got.Body.String())
+	}
+
+	pairStatus := desktopRequestForTest(s, "GET", "/api/mobile-pair", nil)
+	if pairStatus.Code != http.StatusOK || !strings.Contains(pairStatus.Body.String(), `"mobile_access_blocked":true`) {
+		t.Fatalf("expected desktop mobile-pair status to flag blocked mobile access: %d %s", pairStatus.Code, pairStatus.Body.String())
+	}
+
+	// Setting a password and enabling remember-me enables phone access on resumed sessions.
+	if err = a.trustedLogin("protect", "first-password", devices); err != nil {
+		t.Fatal(err)
+	}
+	if err = a.trustedLogin("enable", "first-password", devices); err != nil {
+		t.Fatal(err)
+	}
+	a.lock()
+	if err = a.trustedLogin("resume", "", devices); err != nil {
+		t.Fatal(err)
+	}
+	if _, state := a.accessStateFor(false, true); state != accountAccessGranted {
+		t.Fatalf("expected granted phone access with remember-me enabled, got %v", state)
+	}
+
+	// Turning off remember-me during a resumed trusted session switches to actionable desktop-only prompt.
+	if err = a.trustedLogin("disable", "", devices); err != nil {
+		t.Fatal(err)
+	}
+	got = phoneRequestForTest(t, s, "GET", "/api/mobile/cli/projects", "", proof)
+	if got.Code != http.StatusLocked || got.Header().Get("X-Cage-Recovery") != "desktop-account-mobile-access" || !strings.Contains(got.Body.String(), "记住登录") {
+		t.Fatalf("expected remember-me prompt, got %d header=%q body=%q", got.Code, got.Header().Get("X-Cage-Recovery"), got.Body.String())
+	}
+
+	// Truly locked account reports normal locked state without recovery header.
+	a.lock()
+	got = phoneRequestForTest(t, s, "GET", "/api/mobile/cli/projects", "", proof)
+	if got.Code != http.StatusLocked || got.Header().Get("X-Cage-Recovery") != "" || !strings.Contains(got.Body.String(), "Cage 已锁定") {
+		t.Fatalf("expected normal locked response, got %d header=%q body=%q", got.Code, got.Header().Get("X-Cage-Recovery"), got.Body.String())
 	}
 }

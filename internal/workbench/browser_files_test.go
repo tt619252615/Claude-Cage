@@ -5,6 +5,9 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"image"
+	"image/color"
+	"image/jpeg"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -14,9 +17,48 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+
+	"github.com/Lee-xeo/Claude-Cage/internal/desktopclient"
 )
 
 const testBrowserFileID = "34e399c1-78fe-4cf1-93b0-d7fef431b211"
+
+func TestBrowserUploadExplicitOriginal(t *testing.T) {
+	s := testServer(t)
+	s.ready = true
+	var uploaded []byte
+	s.browserControl = browserClientForTest(t, s, browserTransport(func(r *http.Request) (*http.Response, error) {
+		body := `{"uploads":[{"id":"` + testBrowserFileID + `"}]}`
+		if r.Method == "POST" {
+			uploaded, _ = io.ReadAll(r.Body)
+			body = `{"ok":true}`
+		}
+		return &http.Response{StatusCode: 200, Header: http.Header{}, Body: io.NopCloser(strings.NewReader(body))}, nil
+	}))
+	data := []byte("opaque media with GPS=31.23;country=CN")
+	path := "/api/browser/files/uploads/" + testBrowserFileID + "?name=clip.mkv&allow_unclean=true"
+	call := func(name string, payload []byte) *httptest.ResponseRecorder {
+		r := httptest.NewRequest("POST", s.origin+name, bytes.NewReader(payload))
+		r.Host = "localhost:17777"
+		r.Header.Set("Origin", s.origin)
+		r.AddCookie(&http.Cookie{Name: s.cookieName(), Value: s.session})
+		w := httptest.NewRecorder()
+		s.handler().ServeHTTP(w, r)
+		return w
+	}
+	if w := call(path, data); w.Code != 422 || uploaded != nil {
+		t.Fatal("query parameter bypassed stored consent")
+	}
+	s.preferences.TransferAllowUnclean = true
+	w := call(path, data)
+	if w.Code != 200 || w.Header().Get("X-Cage-Metadata-Warning") == "" || !bytes.Equal(uploaded, data) {
+		t.Fatal("explicit original bytes or warning missing")
+	}
+	w = call("/api/browser/files/uploads/"+testBrowserFileID+"?name=photo.jpg", browserJPEGWithMetadata(t))
+	if w.Code != 200 || bytes.Contains(uploaded, []byte("GPSLatitude")) {
+		t.Fatal("consent skipped supported format cleaning")
+	}
+}
 
 func TestBrowserUploadStreamsOnlyToLiveChooser(t *testing.T) {
 	s := testServer(t)
@@ -31,7 +73,7 @@ func TestBrowserUploadStreamsOnlyToLiveChooser(t *testing.T) {
 		body := `{"uploads":[{"id":"` + testBrowserFileID + `"}]}`
 		if r.Method == "POST" {
 			posts++
-			if r.URL.Path != "/upload-file" || r.URL.Query().Get("id") != testBrowserFileID || r.URL.Query().Get("name") != "参考视频.mp4" {
+			if r.URL.Path != "/upload-file" || r.URL.Query().Get("id") != testBrowserFileID || r.URL.Query().Get("name") != "参考附件.bin" {
 				t.Fatal("wrong upload target", r.URL)
 			}
 			got, err := io.ReadAll(r.Body)
@@ -63,14 +105,79 @@ func TestBrowserUploadStreamsOnlyToLiveChooser(t *testing.T) {
 	if code := call(s.origin, true, "../private", 1); code != 400 {
 		t.Fatal(code)
 	}
-	if code := call(s.origin, true, "video.mp4", browserFileLimit+1); code != 413 {
+	if code := call(s.origin, true, "video.mp4", desktopclient.BrowserFileLimit+1); code != 413 {
 		t.Fatal(code)
+	}
+	if code := call(s.origin, true, "video.mp4", int64(len(data))); code != 422 {
+		t.Fatal("unsupported video was accepted", code)
 	}
 	if posts != 0 {
 		t.Fatal("rejected stream reached guest")
 	}
-	if code := call(s.origin, true, "%E5%8F%82%E8%80%83%E8%A7%86%E9%A2%91.mp4", int64(len(data))); code != 200 || posts != 1 {
+	if code := call(s.origin, true, "%E5%8F%82%E8%80%83%E9%99%84%E4%BB%B6.bin", int64(len(data))); code != 200 || posts != 1 {
 		t.Fatal(code, posts)
+	}
+}
+
+func browserJPEGWithMetadata(t *testing.T) []byte {
+	t.Helper()
+	img := image.NewRGBA(image.Rect(0, 0, 2, 2))
+	img.Set(0, 0, color.RGBA{255, 0, 0, 255})
+	var encoded bytes.Buffer
+	if err := jpeg.Encode(&encoded, img, nil); err != nil {
+		t.Fatal(err)
+	}
+	data := encoded.Bytes()
+	payload := []byte("Exif\x00\x00GPSLatitude=31.23;OffsetTimeOriginal=+08:00;Language=zh-CN")
+	segment := []byte{0xFF, 0xE1, byte((len(payload) + 2) >> 8), byte((len(payload) + 2) & 0xFF)}
+	segment = append(segment, payload...)
+	out := append([]byte{}, data[:2]...)
+	out = append(out, segment...)
+	out = append(out, data[2:]...)
+	return out
+}
+
+func TestBrowserUploadRemovesMetadata(t *testing.T) {
+	s := testServer(t)
+	s.ready = true
+	s.credentials.Token = "guest-token"
+	original := browserJPEGWithMetadata(t)
+	var uploaded []byte
+	s.browserControl = browserClientForTest(t, s, browserTransport(func(r *http.Request) (*http.Response, error) {
+		if r.Header.Get("Authorization") != "Bearer guest-token" {
+			t.Fatal("missing guest authentication")
+		}
+		if r.Method == "GET" {
+			return &http.Response{StatusCode: 200, Header: http.Header{}, Body: io.NopCloser(strings.NewReader(`{"uploads":[{"id":"` + testBrowserFileID + `"}]}`))}, nil
+		}
+		if r.URL.Path != "/upload-file" || r.URL.Query().Get("name") != "photo.jpg" {
+			t.Fatal("wrong upload target", r.URL)
+		}
+		body, err := io.ReadAll(r.Body)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if r.ContentLength != int64(len(body)) {
+			t.Fatal("upload length does not match cleaned body")
+		}
+		uploaded = body
+		return &http.Response{StatusCode: 200, Header: http.Header{}, Body: io.NopCloser(strings.NewReader(`{"ok":true}`))}, nil
+	}))
+	r := httptest.NewRequest("POST", s.origin+"/api/browser/files/uploads/"+testBrowserFileID+"?name=photo.jpg", bytes.NewReader(original))
+	r.Host = "localhost:17777"
+	r.Header.Set("Origin", s.origin)
+	r.ContentLength = int64(len(original))
+	r.AddCookie(&http.Cookie{Name: s.cookieName(), Value: s.session})
+	w := httptest.NewRecorder()
+	s.handler().ServeHTTP(w, r)
+	if w.Code != 200 {
+		t.Fatal(w.Code, w.Body.String())
+	}
+	if bytes.Equal(uploaded, original) || bytes.Contains(uploaded, []byte("GPSLatitude")) || bytes.Contains(uploaded, []byte("zh-CN")) {
+		t.Fatal("metadata survived browser upload")
+	}
+	if _, err := jpeg.Decode(bytes.NewReader(uploaded)); err != nil {
+		t.Fatal("cleaned JPEG is invalid", err)
 	}
 }
 
@@ -85,7 +192,7 @@ func TestSaveDownloadNeverPublishesPartialOrClobbersOnFailure(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, reader := range []io.Reader{failedDownloadReader{}, strings.NewReader("short")} {
-		if err := saveDownloadedStream(path, reader, 100); err == nil {
+		if err := desktopclient.SaveDownloadedStream(path, reader, 100); err == nil {
 			t.Fatal("partial save accepted")
 		}
 		got, _ := os.ReadFile(path)
@@ -94,7 +201,7 @@ func TestSaveDownloadNeverPublishesPartialOrClobbersOnFailure(t *testing.T) {
 		}
 	}
 	data := bytes.Repeat([]byte{0, 255, 77}, 1<<19)
-	if err := saveDownloadedStream(path, bytes.NewReader(data), int64(len(data))); err != nil {
+	if err := desktopclient.SaveDownloadedStream(path, bytes.NewReader(data), int64(len(data))); err != nil {
 		t.Fatal(err)
 	}
 	got, _ := os.ReadFile(path)
@@ -109,20 +216,20 @@ func TestSaveDownloadNeverPublishesPartialOrClobbersOnFailure(t *testing.T) {
 
 func TestSavedDownloadLocationSurvivesDefaultSnapshot(t *testing.T) {
 	profile := t.TempDir()
-	chosen := SavedDownload{ID: testBrowserFileID, Name: "movie.mp4", Path: filepath.Join(t.TempDir(), "movie.mp4")}
-	if err := rememberDownload(profile, chosen, false); err != nil {
+	chosen := desktopclient.SavedDownload{ID: testBrowserFileID, Name: "movie.mp4", Path: filepath.Join(t.TempDir(), "movie.mp4")}
+	if err := desktopclient.RememberDownload(profile, chosen, false); err != nil {
 		t.Fatal(err)
 	}
 	fallback := chosen
 	fallback.Path = filepath.Join(t.TempDir(), "fallback.mp4")
-	if err := rememberDownload(profile, fallback, true); err != nil {
+	if err := desktopclient.RememberDownload(profile, fallback, true); err != nil {
 		t.Fatal(err)
 	}
-	got, err := readSavedDownload(profile, testBrowserFileID)
+	got, err := desktopclient.ReadSavedDownload(profile, testBrowserFileID)
 	if err != nil || got.Path != chosen.Path {
 		t.Fatal("chosen destination lost", err)
 	}
-	if _, err := readSavedDownload(profile, "../outside"); err == nil {
+	if _, err := desktopclient.ReadSavedDownload(profile, "../outside"); err == nil {
 		t.Fatal("path escape accepted")
 	}
 }
@@ -144,7 +251,7 @@ func TestCompletedDownloadsRemainAvailableAfterVMStops(t *testing.T) {
 	if err = os.WriteFile(path, data, 0600); err != nil {
 		t.Fatal(err)
 	}
-	snapshot, _ := json.Marshal(map[string]any{"tabs": []any{}, "downloads": []browserDownloadInfo{{ID: testBrowserFileID, Name: "video.mp4", State: "saved", Path: guestPath(path)}}})
+	snapshot, _ := json.Marshal(map[string]any{"tabs": []any{}, "downloads": []desktopclient.BrowserDownloadInfo{{ID: testBrowserFileID, Name: "video.mp4", State: "saved", Path: guestPath(path)}}})
 	if _, err = s.browserStateForHost(snapshot); err != nil {
 		t.Fatal(err)
 	}
@@ -168,21 +275,21 @@ func TestCompletedDownloadsRemainAvailableAfterVMStops(t *testing.T) {
 
 func TestNativeSaveUsesAuthenticatedControllerAndPersistsChosenPath(t *testing.T) {
 	s := testServer(t)
-	lock, err := openControllerLock(s.profile, os.O_CREATE|os.O_RDWR)
+	lock, err := desktopclient.OpenControllerLock(s.profile, os.O_CREATE|os.O_RDWR)
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer lock.Close()
-	if err := lockController(lock); err != nil {
+	if err := desktopclient.LockController(lock); err != nil {
 		t.Fatal(err)
 	}
-	defer unlockController(lock)
+	defer desktopclient.UnlockController(lock)
 	server := httptest.NewServer(s.handler())
 	defer server.Close()
 	endpoint, _ := url.Parse(server.URL)
 	port, _ := strconv.Atoi(endpoint.Port())
 	s.origin = "http://localhost:" + endpoint.Port()
-	if err := writePrivate(filepath.Join(s.profile, "control.json"), controlFile{Port: port, Token: s.token, PID: os.Getpid()}); err != nil {
+	if err := writePrivate(filepath.Join(s.profile, "control.json"), desktopclient.ControlFile{Port: port, Token: s.token, PID: os.Getpid()}); err != nil {
 		t.Fatal(err)
 	}
 	directory, err := filepath.EvalSymlinks(t.TempDir())
@@ -195,10 +302,21 @@ func TestNativeSaveUsesAuthenticatedControllerAndPersistsChosenPath(t *testing.T
 	if err = os.WriteFile(source, data, 0600); err != nil {
 		t.Fatal(err)
 	}
-	if err = rememberDownload(s.profile, SavedDownload{ID: testBrowserFileID, Name: "source.mp4", Path: source}, false); err != nil {
+	if err = desktopclient.RememberDownload(s.profile, desktopclient.SavedDownload{ID: testBrowserFileID, Name: "source.mp4", Path: source}, false); err != nil {
 		t.Fatal(err)
 	}
-	result, err := BrowserFile(s.configPath, "save", testBrowserFileID, destination)
+	// A client launched with the same profile must never consume the
+	// full application's files, even if the picker supplied a local ID.
+	for _, conn := range []string{"", "local"} {
+		leaked := filepath.Join(directory, "wrong-client-"+conn+".mp4")
+		if _, err := desktopclient.RemoteFiles(s.configPath, conn).BrowserFile("save", testBrowserFileID, leaked); err == nil {
+			t.Errorf("client accepted the local controller for %q", conn)
+		}
+		if _, err := os.Stat(leaked); !os.IsNotExist(err) {
+			t.Error("local download reached the wrong client")
+		}
+	}
+	result, err := desktopclient.BrowserFile(s.configPath, "save", testBrowserFileID, destination)
 	if err != nil || result.Path != destination {
 		t.Fatal(result, err)
 	}
@@ -207,13 +325,13 @@ func TestNativeSaveUsesAuthenticatedControllerAndPersistsChosenPath(t *testing.T
 	if !bytes.Equal(saved, data) || !bytes.Equal(original, data) {
 		t.Fatal("save changed source or bytes")
 	}
-	record, err := readSavedDownload(s.profile, testBrowserFileID)
+	record, err := desktopclient.ReadSavedDownload(s.profile, testBrowserFileID)
 	if err != nil || record.Path != destination {
 		t.Fatal("chosen path not persisted", err)
 	}
 	s.account.lock()
 	refused := filepath.Join(directory, "locked.mp4")
-	if _, err = BrowserFile(s.configPath, "save", testBrowserFileID, refused); err == nil {
+	if _, err = desktopclient.BrowserFile(s.configPath, "save", testBrowserFileID, refused); err == nil {
 		t.Fatal("locked native export accepted")
 	}
 	if _, err = os.Stat(refused); !os.IsNotExist(err) {

@@ -1,3 +1,5 @@
+//go:build !cage_cloud
+
 package cli
 
 import (
@@ -6,24 +8,25 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"reflect"
-	"slices"
 	"strings"
 
-	"github.com/sylvinus/agent-vm/internal/cage"
-	"github.com/sylvinus/agent-vm/internal/env"
-	"github.com/sylvinus/agent-vm/internal/guard"
-	"github.com/sylvinus/agent-vm/internal/host"
-	"github.com/sylvinus/agent-vm/internal/mounts"
-	"github.com/sylvinus/agent-vm/internal/netguard"
-	"github.com/sylvinus/agent-vm/internal/paths"
-	"github.com/sylvinus/agent-vm/internal/runscript"
-	"github.com/sylvinus/agent-vm/internal/state"
-	"github.com/sylvinus/agent-vm/internal/vm"
-	"github.com/sylvinus/agent-vm/internal/vmname"
+	"github.com/Lee-xeo/Claude-Cage/internal/cage"
+	"github.com/Lee-xeo/Claude-Cage/internal/env"
+	"github.com/Lee-xeo/Claude-Cage/internal/guard"
+	"github.com/Lee-xeo/Claude-Cage/internal/host"
+	"github.com/Lee-xeo/Claude-Cage/internal/hostimage"
+	"github.com/Lee-xeo/Claude-Cage/internal/mounts"
+	"github.com/Lee-xeo/Claude-Cage/internal/netguard"
+	"github.com/Lee-xeo/Claude-Cage/internal/paths"
+	"github.com/Lee-xeo/Claude-Cage/internal/runscript"
+	"github.com/Lee-xeo/Claude-Cage/internal/state"
+	"github.com/Lee-xeo/Claude-Cage/internal/vm"
+	"github.com/Lee-xeo/Claude-Cage/internal/vmname"
 )
 
 var errStop = errors.New("stop")
@@ -47,26 +50,20 @@ func (s *start) running() bool {
 }
 
 // shares is what the VM gets now: the project and the volumes, writable or
-// not, with the read-only names when .git is protected; nothing for a
-// scratch VM. The mount type that goes with them is reverse-sshfs: with the
-// read-only names, it is what enforces them; without, the builtin SFTP
-// server still serves the shares alone.
+// not; nothing for a scratch VM. The mount type that goes with them is
+// reverse-sshfs, where the builtin SFTP server serves the shares alone.
 //
-// Built once per mode and names, so its warnings show once.
+// Built once per mode, so its warnings show once.
 func (s *start) shares(writable bool) ([]vm.Mount, []mounts.FileMount) {
 	if s.opts.Scratch {
 		return []vm.Mount{}, nil
 	}
-	n := s.names
-	if !s.protect {
-		n = []string{}
-	}
-	key := fmt.Sprint(writable, n)
+	key := fmt.Sprint(writable)
 	if s.built != nil && s.builtKey == key {
 		return s.built, s.builtFiles
 	}
 	s.built, s.builtFiles = mounts.Build(mounts.Shares{
-		VM: s.name, Dir: s.dir, Writable: writable, Names: n,
+		VM: s.name, Dir: s.dir, Writable: writable,
 		Entries: s.entries(s.dir, s.io.Stderr), StateDir: string(s.state), Warn: s.io.Stderr,
 	})
 	s.builtKey = key
@@ -146,43 +143,31 @@ func (s *start) resourcesDiffer(inst *vm.Instance) bool {
 	return false
 }
 
-// stopToChange stops the VM to change it, then asks what its start did not,
-// a running VM having been asked nothing.
+// stopToChange stops the VM so its settings can be updated before boot.
 func (s *start) stopToChange() error {
 	if !s.stopVM(s.ctx, s.name) {
 		s.warnf("Error: could not stop VM '%s': nothing was changed.", s.name)
 		return errStop
 	}
-	if s.vmUp {
-		s.vmUp = false
-		if !s.checks() {
-			s.warnf("VM '%s' is stopped.", s.name)
-			return errStop
-		}
-	}
+	s.vmUp = false
 	return nil
 }
 
 // beforeBoot fails unless what Lima would boot the stopped VM with is what
-// agent-vm set: every share with the read-only names when protected, no
-// share for a scratch VM.
+// agent-vm set: confined shares, read-only when asked, and no share for a
+// scratch VM.
 func (s *start) beforeBoot() error {
 	inst, err := s.get(s.name)
 	if err != nil || inst == nil {
 		s.warnf("Error: could not read Lima's config for VM '%s', so what it would boot with is not known.", s.name)
 		return errStop
 	}
-	// Each that applies, none in place of another: --readonly with .git
-	// protected must hold both.
 	var whys []string
 	if s.opts.Scratch && len(inst.Mounts) > 0 {
 		whys = append(whys, "a share, though a scratch VM gets none")
 	}
 	if err := vm.Confined(inst); err != nil {
 		whys = append(whys, err.Error())
-	}
-	if s.protect && !s.opts.Scratch {
-		whys = append(whys, unprotected(inst, s.names))
 	}
 	if s.opts.ReadOnly {
 		whys = append(whys, notReadOnly(inst))
@@ -232,24 +217,6 @@ func (s *start) limaOverridesOK() bool {
 // The verdicts on a VM's shares, "" when they hold. Each starts from
 // vm.Confined: only the builtin SFTP server over reverse-sshfs enforces
 // anything on the host.
-
-// unprotected says why inst's shares leave .git writable: not confined, or
-// a share without one of names (mounts.BaseNames when nil; more is no less
-// safe).
-func unprotected(inst *vm.Instance, names []string) string {
-	if err := vm.Confined(inst); err != nil {
-		return err.Error()
-	}
-	if names == nil {
-		names = mounts.BaseNames
-	}
-	for _, m := range inst.Mounts {
-		if slices.ContainsFunc(names, func(n string) bool { return !slices.Contains(m.SSHFS.ReadonlyNames, n) }) {
-			return "the share of " + m.Location + " lacks the read-only names"
-		}
-	}
-	return ""
-}
 
 // notReadOnly says why inst's shares are not all read-only on the host.
 func notReadOnly(inst *vm.Instance) string {
@@ -321,6 +288,12 @@ func (s *start) ensureRunning() error {
 
 func (s *start) ensureRunningLocked() error {
 	o := &s.opts
+	// An environment created from a system that is no longer run stays as it
+	// is: starting it would apply this version's setup to the wrong system.
+	if system := hostimage.AbandonedEnvironment(string(s.state)); system != "" {
+		s.warnf("Error: %v", &hostimage.AbandonedSystemError{System: system})
+		return errStop
+	}
 	if o.Scratch && (o.Reset || o.ReadOnly) {
 		s.warnf("Error: --scratch makes a new VM that shares nothing: --reset and --readonly do not go with it.")
 		return errStop
@@ -383,7 +356,7 @@ func (s *start) ensureRunningLocked() error {
 	// Under the VM's lock: no other run is making it now.
 	if d := filepath.Join(LimaHome(s.state), s.name); isDirNoYAML(d) {
 		s.warnf("Detected partial VM state at %s (no lima.yaml): cleaning up.", d)
-		if err := os.RemoveAll(d); err != nil {
+		if err := host.RemoveAllWritable(d); err != nil {
 			s.warnf("Error: could not remove %s:\n%v", d, err)
 			return errStop
 		}
@@ -415,9 +388,6 @@ func (s *start) ensureRunningLocked() error {
 	}
 
 	s.vmUp = !o.Reset && s.running()
-	if !s.checks() {
-		return errStop
-	}
 	if !o.Reset && s.configErr(inst) {
 		return errStop
 	}
@@ -471,11 +441,6 @@ func (s *start) ensureRunningLocked() error {
 				s.dropNew()
 				return errStop
 			}
-		} else if s.protect {
-			// 0.1.0's bases have no sshfs for the protected shares.
-			s.warnf("Error: the base VM was built by agent-vm 0.1.0, without what the shares that keep .git read-only need. Run 'agent-vm setup' to build a new one.")
-			s.dropNew()
-			return errStop
 		}
 		// Configured before its first start. A clone that could not be holds
 		// nothing yet: it goes, and the next run starts over.
@@ -483,7 +448,6 @@ func (s *start) ensureRunningLocked() error {
 			s.dropNew()
 			return errStop
 		}
-		fmt.Fprint(s.io.Stdout, s.notes)
 		if marks.version != nil {
 			if err := s.state.Write(state.VersionOf+s.name, marks.version); err != nil {
 				s.warnf("Warning: could not record the base VM '%s' was cloned from: %v. Every start will say that the base has been updated.", s.name, err)
@@ -514,7 +478,7 @@ func (s *start) ensureRunningLocked() error {
 		}
 	}
 	if s.staleState(s.name) == "1" {
-		s.warnf("Warning: Base VM has been updated since this VM was cloned. Use --reset to re-clone from the new base.")
+		s.warnf("%s", staleBaseHint(false))
 	}
 
 	// The shares Lima has, against those asked: a stopped VM is changed
@@ -526,7 +490,7 @@ func (s *start) ensureRunningLocked() error {
 		return errStop
 	}
 	want, _ := s.shares(wantWritable)
-	if cageWritableGit() && wasRunning && !s.opts.Scratch {
+	if isCageMode() && wasRunning && !s.opts.Scratch {
 		currentRoot := false
 		for _, mount := range inst.Mounts {
 			currentRoot = currentRoot || paths.Equal(paths.Host(mount.Location), paths.Host(s.dir)) && mount.MountPoint == paths.Guest(s.dir)
@@ -536,45 +500,7 @@ func (s *start) ensureRunningLocked() error {
 			return errStop
 		}
 	}
-	wasProtected := len(inst.Mounts) > 0 && unprotected(inst, nil) == ""
-	gitStale := !o.Scratch && wasProtected != s.protect
-	namesStale := s.protect && wasProtected && unprotected(inst, s.names) != ""
-	stale := sharesDiffer(inst, want)
-	if !o.ReadOnly && wasRunning && s.protect && (gitStale || namesStale) {
-		if gitStale {
-			s.warnf("Warning: VM '%s' is running with .git writable, so the agent can still write .git.", s.name)
-		} else {
-			s.warnf("Warning: VM '%s' runs with an older list of read-only names (it needs %s), so the agent can still write the new ones.", s.name, strings.Join(s.names, ", "))
-		}
-		if _, off := s.promptsDisabledBy(); !off && s.ui.CanAsk() && s.ui.AskYN("Restart it now to apply them? Sessions using it are cut.", true) {
-			if err := s.stopToChange(); err != nil {
-				return err
-			}
-			wasRunning = false
-		} else if !s.confirmUnsafe() {
-			s.warnf("Aborted. 'agent-vm stop', then run again.")
-			return errStop
-		}
-	}
-	switch {
-	case gitStale && wasRunning && !s.protect:
-		s.warnf("Note: VM '%s' keeps .git read-only until it stops.", s.name)
-	case !wasRunning && stale:
-		switch {
-		case gitStale && s.protect:
-			fmt.Fprintf(s.io.Stdout, "Making every .git read-only for VM '%s'...\n", s.name)
-		case gitStale:
-			if cageWritableGit() {
-				fmt.Fprintf(s.io.Stdout, "Enabling Git writes in Cage projects for VM '%s'...\n", s.name)
-			} else {
-				s.warnf("Making .git writable for VM '%s' (%s)...", s.name, map[bool]string{true: "--unsafe-writable-git", false: "AGENT_VM_UNSAFE_WRITABLE_GIT=1"}[o.UnsafeWritableGit])
-			}
-		case namesStale:
-			fmt.Fprintf(s.io.Stdout, "Making %s read-only for VM '%s'...\n", strings.Join(s.names, ", "), s.name)
-		}
-		if gitStale || namesStale {
-			fmt.Fprint(s.io.Stdout, s.notes)
-		}
+	if !wasRunning && sharesDiffer(inst, want) {
 		if !isNew {
 			switch {
 			case !wantWritable && !allReadOnly(inst):
@@ -633,8 +559,10 @@ func isDirNoYAML(d string) bool {
 	if fi, err := os.Stat(d); err != nil || !fi.IsDir() {
 		return false
 	}
+	// Only a definite absence is partial state; a permission or I/O error says
+	// nothing about the disk the folder holds.
 	_, err := os.Stat(filepath.Join(d, "lima.yaml"))
-	return err != nil
+	return errors.Is(err, fs.ErrNotExist)
 }
 
 // boot starts the stopped VM, its config checked first.
@@ -657,6 +585,10 @@ func (s *start) boot() error {
 	var log bytes.Buffer
 	if err := s.startVM(s.ctx, b, s.name, &log); err != nil {
 		ha := paths.Host(filepath.Join(LimaHome(s.state), s.name, "ha.stderr.log"))
+		if errors.Is(err, vm.ErrStartPending) {
+			s.warnf("VM '%s': %v. Wait for the current start, then retry.\nFull log: %s", s.name, err, ha)
+			return errStop
+		}
 		s.warnf("Error: Failed to start VM '%s'.\n--- Lima's output ---\n%s%v\nFull log: %s", s.name, log.String(), err, ha)
 		host.WindowsStartHint(s.io.Stderr, ha)
 		return errStop
@@ -694,18 +626,22 @@ func (s *start) afterBoot(isNew, wasRunning, wantWritable bool) error {
 		}
 		payload = strings.TrimRight(env.Payload(s.state.Path("env"), s.dir), "\n")
 	}
-	probe := s.probe(payload, guestEnv, guestRuntime)
+	want := fmt.Sprint(wantWritable)
+	probe, err := s.verifyShare(payload, guestEnv, guestRuntime, want)
+	if err != nil {
+		return err
+	}
 	if o.Scratch && probe.writable != "true" {
 		s.warnf("Error: %s is not writable in VM '%s'.", s.dir, s.name)
 		return errStop
 	}
 	inst, _ := s.get(s.name)
-	want := fmt.Sprint(wantWritable)
 	if !o.Scratch && (probe.writable != want || !wantWritable && inst != nil && !allReadOnly(inst)) {
 		switch {
 		case probe.writable == "lost":
-			s.warnf("Warning: the project share is not mounted in VM '%s': what was written in %s in the VM since then is on the VM's own disk, and hidden once the share is back.", s.name, s.dir)
-			s.warnf("Project share is not mounted; repairing...")
+			if err := s.repairLostShare(wasRunning); err != nil {
+				return err
+			}
 		case wantWritable && wasRunning && inst != nil && allReadOnly(inst):
 			fmt.Fprintf(s.io.Stdout, "VM '%s' runs read-only (--readonly). It must be restarted to make its shares writable.\n", s.name)
 			if !s.ui.CanAsk() || !s.ui.AskYN("Stop the VM and make it writable? Sessions using it are cut.", false) {
@@ -731,16 +667,14 @@ func (s *start) afterBoot(isNew, wasRunning, wantWritable bool) error {
 		if err := s.applyShares(wantWritable); err != nil {
 			return err
 		}
-		if err := s.beforeBoot(); err != nil {
+		if err := s.boot(); err != nil {
 			return err
 		}
-		b, _ := s.backend()
-		if err := s.startVM(s.ctx, b, s.name, io.Discard); err != nil {
-			s.warnf("Error: VM '%s' did not come back up after changing the project mount.", s.name)
-			return errStop
+		probe, err = s.verifyShare(payload, guestEnv, guestRuntime, want)
+		if err != nil {
+			return err
 		}
-		s.recordPolicy()
-		if probe = s.probe(payload, guestEnv, guestRuntime); probe.writable != want {
+		if probe.writable != want {
 			switch {
 			case probe.writable == "lost":
 				s.warnf("Error: the project share did not mount in VM '%s':\n  %s\nLima's log: %s", s.name, s.dir, filepath.Join(LimaHome(s.state), s.name, "ha.stderr.log"))
@@ -799,6 +733,35 @@ func (s *start) afterBoot(isNew, wasRunning, wantWritable bool) error {
 		}
 	}
 	return nil
+}
+
+// repairLostShare decides whether a missing project share may be put back
+// by stopping the VM. A VM this command just started is repaired: nothing
+// else was using it. One that was already running is left running unless a
+// terminal confirms or --repair was passed. Sessions in that VM are cut
+// when it is stopped.
+func (s *start) repairLostShare(wasRunning bool) error {
+	s.warnf("Warning: the project share is not mounted in VM '%s': what was written in %s in the VM since then is on the VM's own disk, and hidden once the share is back.", s.name, s.dir)
+	if !wasRunning {
+		s.warnf("Project share is not mounted; repairing...")
+		return nil
+	}
+	if s.opts.Repair {
+		fmt.Fprintf(s.io.Stdout, "Project share is not mounted. Stopping VM '%s' and starting it again to remount the share (--repair). Sessions using it are cut.\n", s.name)
+		return nil
+	}
+	fmt.Fprintf(s.io.Stdout, "VM '%s' is running, but its project share is not mounted. Remounting it stops the VM and starts it again. Sessions using it are cut.\n", s.name)
+	if s.ui.CanAsk() && s.ui.AskYN("Stop the VM and remount the project share?", false) {
+		return nil
+	}
+	if isCageMode() {
+		// Chinese so the workbench can show this sentence as-is and translate
+		// it. The code share.unmounted is the stable catalog key.
+		s.warnf("错误：虚拟机「%s」的基础共享已脱挂，虚拟机仍在运行。重新挂载需要停止并重启，会中断正在使用它的会话。请先保存工作，运行 cage run --repair <命令>，或停止环境后重新启动。本次不会自动重启。（代码 share.unmounted）", s.name)
+	} else {
+		s.warnf("Error: the project share is not mounted in VM '%s'. The VM is still running. Pass --repair to stop it and remount the share, or stop the VM and start it again.", s.name)
+	}
+	return errStop
 }
 
 func isFile(p string) bool { fi, err := os.Stat(p); return err == nil && fi.Mode().IsRegular() }

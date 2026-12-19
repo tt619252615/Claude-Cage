@@ -30,11 +30,11 @@ def run(*args):
     return subprocess.check_output(args, stdin=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=3).decode()
 
 
-layout_file = Path('/run/cage-phone-desktop/layout.json')
+layout_file = Path('/run/phone-desktop/layout.json')
 
 
 def display_scale():
-    path = Path('/run/cage-desktop/display-scale')
+    path = Path('/run/desktop-session/display-scale')
     value = float(path.read_text()) if path.exists() else 2
     # A computer showing more of the application on a 1x screen goes below 1.
     if not math.isfinite(value) or not .75 <= value <= 8:
@@ -44,30 +44,49 @@ def display_scale():
 
 def set_display_scale(value):
     dpi = round(value * 96 * 1024)
-    config = Path('/run/cage-desktop/xsettings.conf')
+    config = Path('/run/desktop-session/xsettings.conf')
     temporary = config.with_suffix('.new')
     # A session started by an earlier version has no list of its other settings.
-    fixed = Path('/run/cage-desktop/xsettings.fixed')
+    fixed = Path('/run/desktop-session/xsettings.fixed')
     rest = fixed.read_text() if fixed.exists() else 'Gtk/DecorationLayout ":"\n'
-    temporary.write_text(f'Xft/DPI {dpi}\nGdk/WindowScalingFactor 1\nGdk/UnscaledDPI {dpi}\n' + rest)
+    temporary.write_text(
+        f'Xft/DPI {dpi}\nGdk/WindowScalingFactor 1\nGdk/UnscaledDPI {dpi}\n'
+        'Xft/Antialias 1\nXft/Hinting 1\nXft/HintStyle "hintslight"\nXft/RGBA "none"\n' + rest
+    )
     temporary.replace(config)
-    pid = int(Path('/run/cage-desktop/xsettings.pid').read_text())
+    pid = int(Path('/run/desktop-session/xsettings.pid').read_text())
     if Path(f'/proc/{pid}/comm').read_text().strip() != 'xsettingsd':
         raise Failure(503)
     os.kill(pid, signal.SIGHUP)
-    Path('/run/cage-desktop/display-scale').write_text(str(value) + '\n')
+    Path('/run/desktop-session/display-scale').write_text(str(value) + '\n')
 
 
-def encode_frame(image):
-    # Preserve fine text and colored edges at native resolution. Detailed
-    # images fall back within the existing mobile response-size limit.
+QUALITY_MODES = ('standard', 'smooth')
+
+
+def normalize_quality(value):
+    if value in (None, ''):
+        return 'standard'
+    if value not in QUALITY_MODES:
+        raise Failure(400)
+    return value
+
+
+def encode_frame(image, quality_mode='standard'):
+    # Preserve fine text and colored edges at native resolution in standard mode.
+    # Smooth mode uses 4:2:0 subsampling and tighter JPEG budgets for responsive
+    # scrolling and streaming updates over mobile or high-latency relay links.
+    if quality_mode == 'smooth':
+        qualities, subsampling, budget = (72, 60, 48, 38), 2, 450000
+    else:
+        qualities, subsampling, budget = (92, 82, 68, 50), 0, 1900000
     while True:
-        for quality in (92, 82, 68, 50):
+        for quality in qualities:
             buffer = io.BytesIO()
-            image.save(buffer, format='JPEG', quality=quality, subsampling=0)
-            if buffer.tell() <= 1900000:
+            image.save(buffer, format='JPEG', quality=quality, subsampling=subsampling)
+            if buffer.tell() <= budget:
                 return buffer.getvalue(), image.size
-        ratio = min(.85, math.sqrt(1900000 / buffer.tell()) * .95)
+        ratio = min(.85, math.sqrt(budget / buffer.tell()) * .95)
         image = image.resize((max(1, round(image.width * ratio)), max(1, round(image.height * ratio))),
                              Image.Resampling.LANCZOS)
 
@@ -79,7 +98,7 @@ def save_layout(layout):
 
 
 def display_size(width, height):
-    name = f'cage-phone-{width}x{height}'
+    name = f'phone-{width}x{height}'
     modes = run('xrandr', '--query')
     if name not in modes:
         run('xrandr', '--newmode', name, f'{(width+32)*(height+8)*60/1000000:.3f}',
@@ -88,7 +107,7 @@ def display_size(width, height):
     run('xrandr', '--output', 'VNC-0', '--mode', name)
     for line in modes.splitlines():
         fields = line.split()
-        if fields and fields[0].startswith('cage-phone-') and fields[0] != name:
+        if fields and fields[0].startswith(('phone-', 'cage-phone-')) and fields[0] != name:
             run('xrandr', '--delmode', 'VNC-0', fields[0])
             run('xrandr', '--rmmode', fields[0])
 
@@ -96,15 +115,15 @@ def display_size(width, height):
 def restore_layout():
     if not layout_file.exists():
         return
-    with open('/run/cage-desktop/resize.lock', 'a') as lock:
+    with open('/run/desktop-session/resize.lock', 'a') as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
         layout = json.loads(layout_file.read_text())
         # A computer that resized meanwhile left its latest size and density.
-        pending = Path('/run/cage-desktop/desktop-size')
+        pending = Path('/run/desktop-session/desktop-size')
         latest = pending.read_text().split() if pending.exists() else []
         if len(latest) > 2:
             layout['scale'] = float(latest[2])
-        if 'scale' in layout and Path('/run/cage-desktop/xsettings.pid').exists():
+        if 'scale' in layout and Path('/run/desktop-session/xsettings.pid').exists():
             set_display_scale(layout['scale'])
         conn = display.Display()
         for wid, saved in layout['minimums'].items():
@@ -137,7 +156,7 @@ def fitted_window(size, window):
 def native_input(payload):
     with socket.socket(socket.AF_UNIX) as conn:
         conn.settimeout(2)
-        conn.connect(str(Path.home() / '.cache/cage-input/input.sock'))
+        conn.connect(str(Path.home() / '.cache/input-method/input.sock'))
         conn.sendall(json.dumps(payload).encode() + b'\n')
         return json.loads(conn.makefile('rb').readline(32769))
 
@@ -146,24 +165,42 @@ def token(*parts):
     return hashlib.sha256(json.dumps(parts, separators=(',', ':')).encode()).hexdigest()
 
 
+def scroll_buttons(dx, dy):
+    if not all(type(n) in (int, float) and math.isfinite(n) and abs(n) <= 3200 for n in (dx, dy)):
+        raise Failure(400)
+    ax, ay = abs(dx), abs(dy)
+    # Ignore minor cross-axis thumb drift during a single-axis swipe so
+    # horizontal wheel events do not latch Electron away from vertical scroll.
+    if ay and ax < 50 and ay >= ax * 2:
+        dx = 0
+    elif ax and ay < 50 and ax >= ay * 2:
+        dy = 0
+    buttons = []
+    for delta, neg, pos in [(dy, 4, 5), (dx, 6, 7)]:
+        if delta:
+            buttons.extend([neg if delta < 0 else pos] * min(20, max(1, round(abs(delta) / 50))))
+    return buttons
+
+
 class View:
     def __init__(self):
         self.conn = display.Display()
         self.root = self.conn.screen().root
-        self.id = os.environ['CAGE_PHONE_ID']
+        self.id = os.environ['PHONE_ID']
         self.generation = secrets.token_hex(16)
         self.redirected = set()
         self.size = None
         self.pixels = None
         self.scale = display_scale()
-        self.dynamic_scale = Path('/run/cage-desktop/xsettings.pid').exists()
+        self.dynamic_scale = Path('/run/desktop-session/xsettings.pid').exists()
         self.requested_scale = self.scale
+        self.quality = normalize_quality(os.environ.get('PHONE_QUALITY', 'standard'))
         self.scale_ready = 0
-        self.resize(int(os.environ['CAGE_PHONE_WIDTH']), int(os.environ['CAGE_PHONE_HEIGHT']),
-                    float(os.environ.get('CAGE_PHONE_PIXEL_RATIO', '0')))
+        self.resize(int(os.environ['PHONE_WIDTH']), int(os.environ['PHONE_HEIGHT']),
+                    float(os.environ.get('PHONE_PIXEL_RATIO', '0')), self.quality)
         self.last = time.monotonic()
 
-    def resize(self, w, h, pixel_ratio=0):
+    def resize(self, w, h, pixel_ratio=0, quality=None):
         if type(w) is not int or type(h) is not int or not (240 <= w <= 1440 and 160 <= h <= 1600):
             raise Failure(400)
         self.size = (w, h)
@@ -171,10 +208,12 @@ class View:
             raise Failure(400)
         if pixel_ratio:
             self.requested_scale = pixel_ratio
+        if quality is not None and quality != '':
+            self.quality = normalize_quality(quality)
         self.fit_display()
 
     def fit_display(self):
-        with open('/run/cage-desktop/resize.lock', 'a') as lock:
+        with open('/run/desktop-session/resize.lock', 'a') as lock:
             fcntl.flock(lock, fcntl.LOCK_EX)
             geometry = self.root.get_geometry()
             current = (geometry.width, geometry.height)
@@ -274,7 +313,7 @@ class View:
             return '', False, ''
         return token(self.generation, win.id, ctx), False, ctx
 
-    def snapshot(self):
+    def snapshot(self, previous_tag=''):
         self.fit_display()
         if time.monotonic() < self.scale_ready:
             raise Failure(409)
@@ -292,9 +331,21 @@ class View:
             raw = pixmap.get_image(0, 0, g.width, g.height, X.ZPixmap, 0xffffffff)
             if raw.depth not in (24, 32):
                 raise Failure(503)
-            image = Image.frombytes('RGB', (g.width, g.height), raw.data, 'raw', 'BGRX')
+            raw_bytes = raw.data if isinstance(raw.data, (bytes, bytearray)) else bytes(raw.data)
         finally:
             pixmap.free()
+        focus, password, _ = self.focus(win, role)
+        if document != self.active()[3]:
+            raise Failure(409)
+        quality_mode = getattr(self, 'quality', 'standard')
+        tag_hash = hashlib.sha256()
+        tag_hash.update(json.dumps([document, focus, password, role, self.scale, self.requested_scale, quality_mode],
+                                   separators=(',', ':')).encode())
+        tag_hash.update(raw_bytes)
+        frame_tag = tag_hash.hexdigest()[:32]
+        if previous_tag and previous_tag == frame_tag:
+            return {'id': self.id, 'frame_tag': frame_tag, 'unchanged': True}
+        image = Image.frombytes('RGB', (g.width, g.height), raw_bytes, 'raw', 'BGRX')
         ratio, left, top = fitted_window(self.size, g)
         density = min(self.scale, 1 / ratio)
         canvas = Image.new('RGB', (max(1, round(self.size[0] * density)),
@@ -302,15 +353,14 @@ class View:
         image.thumbnail((max(1, round(g.width * ratio * density)), max(1, round(g.height * ratio * density))),
                         Image.Resampling.LANCZOS)
         canvas.paste(image, (round(left * density), round(top * density)))
-        encoded, encoded_size = encode_frame(canvas)
-        focus, password, _ = self.focus(win, role)
-        if document != self.active()[3]:
-            raise Failure(409)
+        encoded, encoded_size = encode_frame(canvas, quality_mode)
         return {'id': self.id, 'width': self.size[0], 'height': self.size[1], 'document': document,
-                'image': base64.b64encode(encoded).decode(), 'focus': focus, 'password': password,
+                'image': base64.b64encode(encoded).decode(), 'frame_tag': frame_tag,
+                'focus': focus, 'password': password,
                 'pixel_width':encoded_size[0], 'pixel_height':encoded_size[1],
                 'pixel_ratio':self.scale, 'requested_pixel_ratio':self.requested_scale,
-                'pixel_ratio_control':self.dynamic_scale,
+                'pixel_ratio_control':self.dynamic_scale, 'action_frame_control': True,
+                'frame_tag_control': True, 'quality_control': True, 'quality': quality_mode,
                 'window': role, 'title': 'Claude Desktop', 'shared': True}
 
     def switch(self, role):
@@ -323,7 +373,10 @@ class View:
     def action(self, req):
         kind = req.get('type')
         if kind == 'resize':
-            self.resize(req.get('width'), req.get('height'), req.get('pixel_ratio', 0))
+            self.resize(req.get('width'), req.get('height'), req.get('pixel_ratio', 0), req.get('quality'))
+            return
+        if kind == 'quality':
+            self.quality = normalize_quality(req.get('quality'))
             return
         win, role, geometry, document = self.active()
         if document != req.get('document'):
@@ -352,54 +405,60 @@ class View:
             if not result.get('available'):
                 raise Failure(409)
             return
-        # Hold the server only for short X11 checks and event dispatch. Do not
-        # invoke subprocesses or IBus while the server is grabbed.
-        self.conn.grab_server()
-        try:
-            if document != self.active()[3]:
-                raise Failure(409)
-            if kind == 'key':
-                names = {'Enter':'Return', 'Tab':'Tab', 'Escape':'Escape', 'Backspace':'BackSpace', 'Delete':'Delete',
-                         'ArrowLeft':'Left', 'ArrowRight':'Right', 'ArrowUp':'Up', 'ArrowDown':'Down'}
-                if key not in names:
-                    raise Failure(400)
+        if kind == 'key':
+            names = {'Enter':'Return', 'Tab':'Tab', 'Escape':'Escape', 'Backspace':'BackSpace', 'Delete':'Delete',
+                     'ArrowLeft':'Left', 'ArrowRight':'Right', 'ArrowUp':'Up', 'ArrowDown':'Down'}
+            if key not in names:
+                raise Failure(400)
+            # Hold the server only for short X11 checks and event dispatch. Do not
+            # invoke subprocesses or IBus while the server is grabbed.
+            self.conn.grab_server()
+            try:
+                if document != self.active()[3]:
+                    raise Failure(409)
                 code = self.conn.keysym_to_keycode(XK.string_to_keysym(names[key]))
                 if not code:
                     raise Failure(400)
                 xtest.fake_input(self.conn, X.KeyPress, code)
                 xtest.fake_input(self.conn, X.KeyRelease, code)
-                return
-            if kind not in ('tap', 'scroll'):
-                raise Failure(400)
-            x, y = req.get('x'), req.get('y')
-            if not all(type(n) in (int, float) and math.isfinite(n) and 0 <= n < bound for n, bound in zip((x,y), self.size)):
-                raise Failure(400)
-            ratio, left, top = fitted_window(self.size, geometry)
-            wx, wy = (x - left) / ratio, (y - top) / ratio
-            if not (0 <= wx < geometry.width and 0 <= wy < geometry.height):
-                raise Failure(409)
-            p = self.root.translate_coords(win, int(wx), int(wy))
-            xtest.fake_input(self.conn, X.MotionNotify, x=p.x, y=p.y)
-            current = self.root
-            while current.id != win.id:
-                current = current.query_pointer().child
-                if not current:
+            finally:
+                self.conn.ungrab_server()
+                self.conn.sync()
+            return
+        if kind not in ('tap', 'scroll'):
+            raise Failure(400)
+        x, y = req.get('x'), req.get('y')
+        if not all(type(n) in (int, float) and math.isfinite(n) and 0 <= n < bound for n, bound in zip((x, y), self.size)):
+            raise Failure(400)
+        ratio, left, top = fitted_window(self.size, geometry)
+        wx, wy = (x - left) / ratio, (y - top) / ratio
+        if not (0 <= wx < geometry.width and 0 <= wy < geometry.height):
+            raise Failure(409)
+        buttons = [1] if kind == 'tap' else scroll_buttons(req.get('dx'), req.get('dy'))
+        if not buttons:
+            return
+        # Dispatch each scroll notch in its own grab/ungrab cycle with a brief
+        # pause outside the server grab so Electron processes MotionNotify and
+        # distinct X11 wheel timestamps without coalescing away a swipe burst.
+        for index, button in enumerate(buttons):
+            if index:
+                time.sleep(0.008)
+            self.conn.grab_server()
+            try:
+                if document != self.active()[3]:
                     raise Failure(409)
-            buttons = [1]
-            if kind == 'scroll':
-                dx, dy = req.get('dx'), req.get('dy')
-                if not all(type(n) in (int, float) and math.isfinite(n) and abs(n) <= 3200 for n in (dx,dy)):
-                    raise Failure(400)
-                buttons = []
-                for delta, neg, pos in [(dx,6,7), (dy,4,5)]:
-                    if delta:
-                        buttons.extend([neg if delta < 0 else pos] * min(20, max(1, round(abs(delta)/50))))
-            for button in buttons:
+                p = self.root.translate_coords(win, int(wx), int(wy))
+                xtest.fake_input(self.conn, X.MotionNotify, x=p.x, y=p.y)
+                current = self.root
+                while current.id != win.id:
+                    current = current.query_pointer().child
+                    if not current:
+                        raise Failure(409)
                 xtest.fake_input(self.conn, X.ButtonPress, button)
                 xtest.fake_input(self.conn, X.ButtonRelease, button)
-        finally:
-            self.conn.ungrab_server()
-            self.conn.sync()
+            finally:
+                self.conn.ungrab_server()
+                self.conn.sync()
 
 
 class Handler(socketserver.StreamRequestHandler):
@@ -411,10 +470,23 @@ class Handler(socketserver.StreamRequestHandler):
                 raise Failure(410)
             view.last = time.monotonic()
             if req.get('op') == 'frame':
-                result = view.snapshot()
+                after = req.get('after', '')
+                if after is None:
+                    after = ''
+                if not isinstance(after, str) or (after and len(after) != 32):
+                    raise Failure(400)
+                result = view.snapshot(after)
             elif req.get('op') == 'action':
                 view.action(req)
-                result = {'id': view.id}
+                if req.get('return_frame'):
+                    if req.get('type') == 'scroll':
+                        time.sleep(0.04)
+                    try:
+                        result = view.snapshot()
+                    except Failure:
+                        result = {'id': view.id}
+                else:
+                    result = {'id': view.id}
             else:
                 raise Failure(400)
         except Failure as error:

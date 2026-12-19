@@ -7,15 +7,16 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"runtime"
-	"strconv"
 	"strings"
 	"time"
 
-	"github.com/sylvinus/agent-vm/internal/host"
-	"github.com/sylvinus/agent-vm/internal/paths"
+	"github.com/Lee-xeo/Claude-Cage/internal/host"
+	"github.com/Lee-xeo/Claude-Cage/internal/paths"
+	"github.com/Lee-xeo/Claude-Cage/internal/storagepath"
 )
 
 type StorageLocation struct {
@@ -23,45 +24,23 @@ type StorageLocation struct {
 	Custom         bool   `json:"custom"`
 	HasEnvironment bool   `json:"has_environment"`
 	Backup         string `json:"backup,omitempty"`
+	// Missing marks a custom directory deleted on a reachable volume. The
+	// location is then returned together with ErrStorageMissing.
+	Missing bool `json:"missing,omitempty"`
 }
 
-type storageRecord struct {
-	Directory string   `json:"directory"`
-	ID        string   `json:"id"`
-	Backups   []string `json:"backups,omitempty"`
-}
+// ErrStorageMissing lets a new, empty location replace one whose directory
+// was deleted. A disconnected disk keeps the ordinary reconnect error.
+var ErrStorageMissing = errors.New("环境存储目录已不存在")
 
-const locationFile = "environment-storage.json"
-const pendingFile = "environment-storage-pending.json"
+// ErrStorageAnchorUnresolved reports registered storage that is intact while
+// the profile's state link cannot be followed by the current caller, for
+// example a junction hop that is missing or inaccessible in this logon
+// context. It is neither a disconnected disk nor deleted storage, so it never
+// allows replacing the location.
+var ErrStorageAnchorUnresolved = errors.New("无法通过环境目录链接访问环境存储")
+
 const storageMarker = ".cage-storage-id"
-
-type storageMove struct {
-	Next storageRecord
-	// Previous anchor is retained when the old storage is a directory.
-	// If it was a link, only the link is discarded after commit.
-	PreviousCustom bool
-	Runtime        string            `json:",omitempty"`
-	Transition     StorageTransition `json:",omitempty"`
-}
-
-func readStorageRecord(profile string) (storageRecord, error) {
-	var r storageRecord
-	b, err := os.ReadFile(filepath.Join(profile, locationFile))
-	if errors.Is(err, os.ErrNotExist) {
-		return r, nil
-	}
-	if err != nil {
-		return r, err
-	}
-	if err = json.Unmarshal(b, &r); err != nil || !filepath.IsAbs(r.Directory) || !validStorageID(r.ID) {
-		return storageRecord{}, errors.New("Cage 环境存储配置损坏，请先恢复配置")
-	}
-	return r, nil
-}
-
-func validStorageID(id string) bool {
-	return len(id) == 32 && strings.Trim(id, "0123456789abcdef") == ""
-}
 
 func writeStorageJSON(path string, value any) error {
 	data, err := json.Marshal(value)
@@ -91,39 +70,6 @@ func sameStoragePath(a, b string) bool {
 	return a == b
 }
 
-// Resolve the existing prefix too: both a new data directory and an offline
-// project grant can have a final component which does not exist yet.
-func StoragePhysicalPath(path string) (string, error) {
-	if !filepath.IsAbs(path) {
-		return "", errors.New("请选择绝对路径")
-	}
-	path = filepath.Clean(path)
-	real, err := paths.Resolve(path)
-	if err == nil {
-		return real, nil
-	}
-	if !os.IsNotExist(err) || filepath.Dir(path) == path {
-		return "", err
-	}
-	if _, err = os.Lstat(path); err == nil || !os.IsNotExist(err) {
-		return "", errors.New("目录包含无法解析的链接")
-	}
-	parent, err := StoragePhysicalPath(filepath.Dir(path))
-	if err != nil {
-		return "", err
-	}
-	return filepath.Join(parent, filepath.Base(path)), nil
-}
-
-func StorageContains(parent, child string) bool {
-	rel, err := filepath.Rel(paths.Fold(filepath.Clean(parent)), paths.Fold(filepath.Clean(child)))
-	return err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator))
-}
-
-func StoragePathsOverlap(a, b string) bool {
-	return StorageContains(a, b) || StorageContains(b, a)
-}
-
 // Resolve the application folder, including macOS bundles and Windows resources.
 func runningApplicationDir() (string, error) {
 	exe, err := os.Executable()
@@ -146,46 +92,12 @@ func runningApplicationDir() (string, error) {
 	return dir, nil
 }
 
-// StoragePrivatePaths reports every externally located copy, including old
-// disks retained for recovery. The main profile itself is already private.
-func StoragePrivatePaths(profile string) ([]string, error) {
-	r, err := readStorageRecord(profile)
-	if err != nil {
-		return nil, err
-	}
-	private := append([]string(nil), r.Backups...)
-	if r.Directory != "" {
-		private = append(private, r.Directory)
-	} else if _, e := os.Readlink(storageAnchor(profile)); e == nil {
-		real, e := paths.Resolve(storageAnchor(profile))
-		if e != nil {
-			return nil, e
-		}
-		private = append(private, real)
-	}
-	// A partially copied environment must also be protected from new shares.
-	b, err := os.ReadFile(filepath.Join(profile, pendingFile))
-	if errors.Is(err, os.ErrNotExist) {
-		return private, nil
-	}
-	if err != nil {
-		return nil, err
-	}
-	var p storageMove
-	if err = json.Unmarshal(b, &p); err != nil {
-		return nil, err
-	}
-	return append(private, p.Next.Directory), nil
-}
-
-func storageAnchor(profile string) string { return filepath.Join(profile, "state") }
-
 func getStorageLocation(profile string) (StorageLocation, error) {
-	r, err := readStorageRecord(profile)
+	r, err := storagepath.ReadRecord(profile)
 	if err != nil {
 		return StorageLocation{}, err
 	}
-	anchor := storageAnchor(profile)
+	anchor := storagepath.Anchor(profile)
 	loc := StorageLocation{Directory: anchor, Custom: r.Directory != ""}
 	if loc.Custom {
 		loc.Directory = r.Directory
@@ -193,6 +105,15 @@ func getStorageLocation(profile string) (StorageLocation, error) {
 		target, te := paths.Resolve(filepath.Join(r.Directory, "state"))
 		marker, me := os.ReadFile(filepath.Join(r.Directory, storageMarker))
 		if err != nil || te != nil || me != nil || string(marker) != r.ID || !sameStoragePath(real, target) {
+			if storageDeleted(anchor, r.Directory) || storageEmptied(anchor, r.Directory) {
+				loc.Missing = true
+				return loc, fmt.Errorf("%w：%s。如果它位于外接磁盘，请连接磁盘后重新打开设置；否则请选择新的存储位置，Cage 会在那里重新创建环境，原环境数据无法恢复。", ErrStorageMissing, r.Directory)
+			}
+			// The registered storage itself is present, owned and local; only
+			// the profile link cannot be followed from this process (#1565).
+			if te == nil && me == nil && string(marker) == r.ID && storageAnchorUnresolvable(anchor, err) && localStorageVolume(target) == nil {
+				return loc, fmt.Errorf("%w：%s 无法解析到 %s（%v）。环境存储和原磁盘仍然存在，无需重新连接或选择新的存储位置；请在创建该环境的同一用户和登录会话中打开 Cage，或检查该链接及其指向路径上各级链接的访问权限。", ErrStorageAnchorUnresolved, anchor, filepath.Join(r.Directory, "state"), err)
+			}
 			return loc, fmt.Errorf("环境存储不可用，请重新连接原磁盘：%s", r.Directory)
 		}
 		if err = localStorageVolume(target); err != nil {
@@ -239,6 +160,87 @@ func getStorageLocation(profile string) (StorageLocation, error) {
 	return loc, nil
 }
 
+// storageDeleted requires the anchor to be only a link (or absent) and the
+// directory's parent to still exist. If the parent too is gone, require
+// its direct parent to be a mounted local volume root (#1649). An ordinary
+// ancestor can still be populated after a disk was unplugged.
+func storageDeleted(anchor, directory string) bool {
+	if _, err := os.Lstat(directory); !errors.Is(err, os.ErrNotExist) {
+		return false
+	}
+	parent := filepath.Dir(directory)
+	if info, err := os.Stat(parent); err == nil {
+		return info.IsDir() && storageAnchorDetached(anchor)
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return false
+	}
+	// A dangling link may point to another volume.
+	if _, err := os.Lstat(parent); !errors.Is(err, os.ErrNotExist) {
+		return false
+	}
+	root := filepath.Dir(parent)
+	if mounted, err := storageMountRoot(root); err != nil || !mounted || localStorageVolume(root) != nil {
+		return false
+	}
+	if _, err := os.Stat(anchor); !errors.Is(err, os.ErrNotExist) {
+		return false
+	}
+	return storageAnchorDetached(anchor)
+}
+
+// storageEmptied reports a directory that exists again after the storage was
+// deleted, for example recreated by hand, but holds no file at any depth and
+// no storage marker (#453). As with a deleted one, nothing is lost by choosing
+// a new location; a directory with any file in it keeps the stricter error.
+func storageEmptied(anchor, directory string) bool {
+	if info, err := os.Lstat(directory); err != nil || !info.IsDir() {
+		return false
+	}
+	if !storageAnchorDetached(anchor) {
+		return false
+	}
+	empty := true
+	err := filepath.WalkDir(directory, func(_ string, entry fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		// Links and other non-directories count as content.
+		if !entry.IsDir() {
+			empty = false
+			return filepath.SkipAll
+		}
+		return nil
+	})
+	return err == nil && empty
+}
+
+// storageAnchorDetached reports an anchor that is only a link, or absent, so
+// no environment data lives behind it.
+func storageAnchorDetached(anchor string) bool {
+	if _, err := os.Readlink(anchor); err == nil {
+		return true
+	}
+	_, err := os.Lstat(anchor)
+	return errors.Is(err, os.ErrNotExist)
+}
+
+// storageAnchorUnresolvable reports an anchor that exists as a link (or
+// cannot even be inspected by this caller) but whose resolution failed.
+// A real directory at the anchor resolves and is handled by the equality check.
+func storageAnchorUnresolvable(anchor string, resolveErr error) bool {
+	if resolveErr == nil {
+		return false
+	}
+	if _, err := os.Readlink(anchor); err == nil {
+		return true
+	}
+	info, err := os.Lstat(anchor)
+	if err != nil {
+		return !errors.Is(err, os.ErrNotExist)
+	}
+	return info.Mode()&(os.ModeSymlink|os.ModeIrregular) != 0
+}
+
 func GetStorageLocation(profile string) (StorageLocation, error) {
 	lock, err := openStorageLock(profile, false)
 	if err != nil {
@@ -280,7 +282,7 @@ func openStorageLockWithRuntime(ctx context.Context, profile string, exclusive b
 		}
 		return nil, err
 	}
-	if _, err = os.Stat(filepath.Join(profile, pendingFile)); errors.Is(err, os.ErrNotExist) {
+	if _, err = os.Stat(filepath.Join(profile, storagepath.PendingFile)); errors.Is(err, os.ErrNotExist) {
 		return f, nil
 	}
 	if err != nil {
@@ -314,8 +316,8 @@ func ValidateStorageTarget(profile, directory string) error {
 }
 
 func validateStorageTarget(profile, directory, app, platform string) error {
-	if _, err := os.Readlink(storageAnchor(profile)); err == nil {
-		r, err := readStorageRecord(profile)
+	if _, err := os.Readlink(storagepath.Anchor(profile)); err == nil {
+		r, err := storagepath.ReadRecord(profile)
 		if err != nil {
 			return err
 		}
@@ -326,9 +328,15 @@ func validateStorageTarget(profile, directory, app, platform string) error {
 	if !filepath.IsAbs(directory) || filepath.Clean(directory) == filepath.VolumeName(directory)+string(os.PathSeparator) {
 		return errors.New("请选择本地磁盘上的专用绝对路径，不能使用磁盘根目录")
 	}
-	target, err := StoragePhysicalPath(directory)
+	target, err := storagepath.Physical(directory)
 	if err != nil {
 		return err
+	}
+	if platform == "windows" {
+		excluded := windowsTargetStorageExcludedRoots()
+		if windowsStoragePathExcluded(directory, excluded) || windowsStoragePathExcluded(target, excluded) {
+			return errors.New("Windows 环境存储不能放在 AppData 或系统临时目录中，否则虚拟机会因本机套接字受限而无法启动；请选择 AppData 之外的本地文件夹")
+		}
 	}
 	// Check the actual mount, including junctions and symlinked parents.
 	existing := target
@@ -353,7 +361,7 @@ func validateStorageTarget(profile, directory, app, platform string) error {
 	if err = localStorageVolume(existing); err != nil {
 		return err
 	}
-	private, err := StoragePrivatePaths(profile)
+	private, err := storagepath.Private(profile)
 	if err != nil {
 		return err
 	}
@@ -365,11 +373,11 @@ func validateStorageTarget(profile, directory, app, platform string) error {
 		private = append(private, app)
 	}
 	for _, p := range private {
-		real, e := StoragePhysicalPath(p)
+		real, e := storagepath.Physical(p)
 		if e != nil && !errors.Is(e, os.ErrNotExist) {
 			return e
 		}
-		if StoragePathsOverlap(directory, p) || (real != "" && StoragePathsOverlap(target, real)) {
+		if storagepath.Overlap(directory, p) || (real != "" && storagepath.Overlap(target, real)) {
 			return errors.New("请选择独立空目录，不能与程序、配置、工作区、现有存储或备份重叠")
 		}
 	}
@@ -405,34 +413,12 @@ func stoppedStorage(source string) error {
 			continue
 		}
 		dir := filepath.Join(source, "lima", inst.Name())
-		entries, err := os.ReadDir(dir)
+		running, _, err := instanceRunning(dir, true)
 		if err != nil {
-			return err
+			return fmt.Errorf("无法核验虚拟机进程记录 %s：%w", inst.Name(), err)
 		}
-		for _, entry := range entries {
-			name := entry.Name()
-			if !strings.HasSuffix(name, ".pid") && name != "cage-running.json" {
-				continue
-			}
-			data, err := os.ReadFile(filepath.Join(dir, name))
-			if err != nil {
-				return err
-			}
-			var pid int
-			started := ""
-			if name == "cage-running.json" {
-				var record runningProfile
-				err = json.Unmarshal(data, &record)
-				pid, started = record.PID, record.Started
-			} else {
-				pid, err = strconv.Atoi(strings.TrimSpace(string(data)))
-			}
-			if err != nil || pid < 1 {
-				return fmt.Errorf("无法核验虚拟机进程记录 %s", name)
-			}
-			if profileProcessAlive(pid) && ProcessStartMatches(pid, started) {
-				return fmt.Errorf("请先停止虚拟机 %s，再迁移环境", inst.Name())
-			}
+		if running {
+			return fmt.Errorf("请先停止虚拟机 %s，再迁移环境", inst.Name())
 		}
 	}
 	return nil
@@ -454,24 +440,30 @@ func MoveStorageWithRuntime(ctx context.Context, profile, directory string, expe
 		return loc, bindingErr
 	}
 	loc, err = getStorageLocation(profile)
-	if err != nil {
+	missing := expected.Missing && loc.Missing && errors.Is(err, ErrStorageMissing)
+	if err != nil && !missing {
 		return loc, err
 	}
-	if !sameStoragePath(expected.Directory, loc.Directory) || expected.HasEnvironment != loc.HasEnvironment {
+	if missing && runtime != nil {
+		return loc, err
+	}
+	if !sameStoragePath(expected.Directory, loc.Directory) || expected.HasEnvironment != loc.HasEnvironment || expected.Missing != loc.Missing {
 		return loc, errors.New("环境或存储位置已改变，请重新选择")
 	}
 	if err = ValidateStorageTarget(profile, directory); err != nil {
 		return loc, err
 	}
-	directory, err = StoragePhysicalPath(directory)
+	directory, err = storagepath.Physical(directory)
 	if err != nil {
 		return loc, err
 	}
-	anchor := storageAnchor(profile)
-	if err = stoppedStorage(anchor); err != nil {
-		return loc, err
+	anchor := storagepath.Anchor(profile)
+	if !missing {
+		if err = stoppedStorage(anchor); err != nil {
+			return loc, err
+		}
 	}
-	previous, err := readStorageRecord(profile)
+	previous, err := storagepath.ReadRecord(profile)
 	if err != nil {
 		return loc, err
 	}
@@ -480,14 +472,16 @@ func MoveStorageWithRuntime(ctx context.Context, profile, directory string, expe
 		return loc, err
 	}
 	id := fmt.Sprintf("%x", token)
-	next := storageRecord{Directory: directory, ID: id, Backups: append([]string(nil), previous.Backups...)}
+	next := storagepath.Record{Directory: directory, ID: id, Backups: append([]string(nil), previous.Backups...)}
 	anchorBackup := filepath.Join(profile, "state-backup-"+id)
 	src := anchor
 	info, statErr := os.Lstat(anchor)
 	if statErr != nil && !errors.Is(statErr, os.ErrNotExist) {
 		return loc, statErr
 	}
-	if statErr == nil {
+	// A deleted directory has nothing to copy or keep; its dangling link is
+	// still renamed aside so an interrupted switch can be rolled back.
+	if statErr == nil && !missing {
 		backup := anchorBackup
 		if loc.Custom {
 			backup = loc.Directory
@@ -495,7 +489,7 @@ func MoveStorageWithRuntime(ctx context.Context, profile, directory string, expe
 		}
 		next.Backups = append(next.Backups, backup)
 	}
-	move := storageMove{Next: next, PreviousCustom: loc.Custom}
+	move := storagepath.Move{Next: next, PreviousCustom: loc.Custom}
 	var excluded []string
 	if runtime != nil {
 		snapshot, snapshotErr := runtime.Snapshot(ctx, src)
@@ -512,14 +506,14 @@ func MoveStorageWithRuntime(ctx context.Context, profile, directory string, expe
 			return loc, errors.New("客机存储事务缺少有效的恢复信息")
 		}
 		for _, retained := range snapshot.Backups {
-			if !filepath.IsAbs(retained) || StoragePathsOverlap(retained, directory) {
+			if !filepath.IsAbs(retained) || storagepath.Overlap(retained, directory) {
 				return loc, errors.New("客机备份路径与迁移目标冲突")
 			}
 			move.Next.Backups = append(move.Next.Backups, retained)
 		}
 		next = move.Next
 		for _, path := range snapshot.Excluded {
-			if !filepath.IsAbs(path) || sameStoragePath(path, src) || !StorageContains(src, path) {
+			if !filepath.IsAbs(path) || sameStoragePath(path, src) || !storagepath.Contains(src, path) {
 				return loc, errors.New("客机管理文件超出当前存储目录")
 			}
 		}
@@ -534,7 +528,7 @@ func MoveStorageWithRuntime(ctx context.Context, profile, directory string, expe
 	if err = ValidateStorageTarget(profile, directory); err != nil {
 		return loc, err
 	}
-	if err = writeStorageJSON(filepath.Join(profile, pendingFile), move); err != nil {
+	if err = writeStorageJSON(filepath.Join(profile, storagepath.PendingFile), move); err != nil {
 		return loc, err
 	}
 	// Recovery only removes files under the newly claimed target with a
@@ -565,7 +559,7 @@ func MoveStorageWithRuntime(ctx context.Context, profile, directory string, expe
 			return loc, err
 		}
 	}
-	if info != nil {
+	if info != nil && !missing {
 		if err = copyStorageExcluding(ctx, src, destState, excluded, report); err != nil {
 			return loc, err
 		}
@@ -596,7 +590,7 @@ func MoveStorageWithRuntime(ctx context.Context, profile, directory string, expe
 	if err = renameStorage(staged, anchor); err != nil {
 		return loc, err
 	}
-	if err = writeStorageJSON(filepath.Join(profile, locationFile), next); err != nil {
+	if err = writeStorageJSON(filepath.Join(profile, storagepath.LocationFile), next); err != nil {
 		return loc, err
 	}
 	return getStorageLocation(profile)
@@ -619,17 +613,17 @@ func recoverStorage(profile string) error {
 }
 
 func recoverStorageWithRuntime(ctx context.Context, profile string, runtime StorageRuntime) error {
-	journal := filepath.Join(profile, pendingFile)
+	journal := filepath.Join(profile, storagepath.PendingFile)
 	b, err := os.ReadFile(journal)
 	if err != nil {
 		return err
 	}
-	var p storageMove
+	var p storagepath.Move
 	if err = json.Unmarshal(b, &p); err != nil {
 		return err
 	}
 	next := p.Next
-	if !validStorageID(next.ID) || !filepath.IsAbs(next.Directory) {
+	if !storagepath.ValidID(next.ID) || !filepath.IsAbs(next.Directory) {
 		return errors.New("存储迁移记录损坏")
 	}
 	if p.Runtime != "" && (runtime == nil || runtime.Name() != p.Runtime) {
@@ -638,13 +632,13 @@ func recoverStorageWithRuntime(ctx context.Context, profile string, runtime Stor
 	if p.Runtime != "" && (p.Transition.ID != next.ID || !sameStoragePath(p.Transition.Destination, filepath.Join(next.Directory, "state")) || !filepath.IsAbs(p.Transition.Source) || !filepath.IsAbs(p.Transition.Backup) || !json.Valid(p.Transition.State)) {
 		return errors.New("客机存储恢复记录损坏")
 	}
-	r, err := readStorageRecord(profile)
+	r, err := storagepath.ReadRecord(profile)
 	if err != nil {
 		return err
 	}
 	old := filepath.Join(profile, "state-backup-"+next.ID)
 	stage := filepath.Join(profile, ".storage-link-"+next.ID)
-	anchor := storageAnchor(profile)
+	anchor := storagepath.Anchor(profile)
 	dest := filepath.Join(next.Directory, "state")
 	if r.ID == next.ID {
 		if p.Runtime != "" {
@@ -700,4 +694,84 @@ func recoverStorageWithRuntime(ctx context.Context, profile string, runtime Stor
 		return err
 	}
 	return os.Remove(journal)
+}
+
+// ResetBrokenStorageForRebuild detaches a broken custom storage configuration
+// (dangling state link/junction or stuck storage metadata/journal) after
+// explicit user confirmation to rebuild locally. Surviving external directories
+// are never deleted; detached storage metadata is preserved in a private
+// recovery archive inside profile before recreating a clean local state folder.
+func ResetBrokenStorageForRebuild(profile string) error {
+	f, err := os.OpenFile(filepath.Join(profile, "environment-storage.lock"), os.O_CREATE|os.O_RDWR, 0600)
+	if err != nil {
+		return err
+	}
+	defer f.Close()
+	ok, err := lockStorageFile(f, true)
+	if err != nil || !ok {
+		if err == nil {
+			err = errors.New("环境正在运行或迁移中，请停止环境并等待当前操作完成")
+		}
+		return err
+	}
+
+	anchor := storagepath.Anchor(profile)
+	anchorInfo, anchorErr := os.Lstat(anchor)
+	if anchorErr != nil && !errors.Is(anchorErr, os.ErrNotExist) {
+		return anchorErr
+	}
+	anchorIsLink := false
+	if anchorErr == nil {
+		if _, linkErr := os.Readlink(anchor); linkErr == nil || anchorInfo.Mode()&(os.ModeSymlink|os.ModeIrregular) != 0 {
+			anchorIsLink = true
+		} else if anchorInfo.IsDir() {
+			if err := stoppedStorage(anchor); err != nil {
+				return err
+			}
+		}
+	}
+
+	var token [8]byte
+	if _, err := rand.Read(token[:]); err != nil {
+		return err
+	}
+	archiveDir := filepath.Join(profile, fmt.Sprintf("storage-recovery-archive-%x", token))
+	archiveCreated := false
+	archiveFile := func(src, name string) error {
+		if _, err := os.Lstat(src); errors.Is(err, os.ErrNotExist) {
+			return nil
+		} else if err != nil {
+			return err
+		}
+		if !archiveCreated {
+			if err := host.EnsurePrivateDir(archiveDir); err != nil {
+				return err
+			}
+			archiveCreated = true
+		}
+		return renameStorage(src, filepath.Join(archiveDir, name))
+	}
+
+	if err := archiveFile(filepath.Join(profile, storagepath.PendingFile), storagepath.PendingFile); err != nil {
+		return err
+	}
+	if err := archiveFile(filepath.Join(profile, storagepath.LocationFile), storagepath.LocationFile); err != nil {
+		return err
+	}
+	if anchorErr == nil {
+		if anchorIsLink {
+			if err := os.Remove(anchor); err != nil && !errors.Is(err, os.ErrNotExist) {
+				return err
+			}
+		} else if !anchorInfo.IsDir() {
+			if err := archiveFile(anchor, "state-file"); err != nil {
+				return err
+			}
+		}
+	}
+	if err := host.EnsurePrivateDir(anchor); err != nil {
+		return err
+	}
+	_, err = getStorageLocation(profile)
+	return err
 }

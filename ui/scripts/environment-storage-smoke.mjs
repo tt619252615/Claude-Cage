@@ -3,11 +3,14 @@ import { createWorkbench } from "./workbench-fixture.mjs";
 
 const platform = process.env.CAGE_STORAGE_PLATFORM || "windows";
 const { browser, page, state, errors } = await createWorkbench({
+  beforeNavigate: async (page, state) => {
+    state.status.local_vm_storage = true;
+    await page.route("**/api/host-tools", route => route.fulfill({ json: { plugins: [], catalog: [] } }));
+  },
   viewport: { width: Number(process.env.CAGE_STORAGE_WIDTH || 1280), height: 850 },
   clientContext: { mode: "local", connection_id: "local", client_platform: platform, server_platform: platform, connection: { state: "disconnected" } },
 });
 try {
-  state.status.local_vm_storage = true;
   const windows = platform === "windows";
   let location = { directory: windows ? "C:\\Users\\demo\\.claude-cage\\state" : "/home/demo/.claude-cage/state", has_environment: false };
   const writes = [];
@@ -24,7 +27,11 @@ try {
     if (!rejected && !job.running) location = { ...location, directory: input.directory, backup: location.has_environment ? location.directory : "" };
     return route.fulfill({ json: job });
   });
-  await page.getByRole("button", { name: "选择环境存储位置" }).click();
+  const openStorageSettings = async () => {
+    await page.getByRole("button", { name: "设置", exact: true }).click();
+    await page.getByRole("button", { name: "环境与恢复", exact: true }).click();
+  };
+  await openStorageSettings();
   const panel = page.getByRole("region", { name: "本机环境存储" });
   const picker = panel.getByRole("button", { name: "选择文件夹" });
   const target = panel.getByLabel("新存储位置");
@@ -39,7 +46,7 @@ try {
   assert.equal(writes[0].migrate, false);
   location.has_environment = true;
   await page.reload();
-  await page.getByRole("button", { name: "选择环境存储位置" }).click();
+  await openStorageSettings();
   await panel.getByText(destination, { exact: true }).waitFor();
   await target.fill(occupied);
   await panel.getByRole("button", { name: "迁移到此位置" }).click();
@@ -79,6 +86,15 @@ try {
   assert.equal(writes.at(-1).migrate, true);
   assert.equal(writes.at(-1).previous, destination);
   assert.equal(await panel.locator("code").textContent(), destination);
+  location = { directory: migrated, has_environment: false, missing: true };
+  state.status.storage_missing = true;
+  state.status.job = { kind: "start", running: false, error: "环境存储目录已不存在", setup_progress: { system: "debian" } };
+  await page.reload();
+  await page.getByRole("heading", { name: "环境目录已不存在" }).waitFor();
+  await target.fill(destination);
+  await panel.getByRole("button", { name: "使用此位置" }).click();
+  await page.waitForResponse(response => response.url().endsWith("/api/status"));
+  assert.deepEqual(writes.at(-1), { directory: destination, previous: migrated, migrate: false, missing: true });
   assert.deepEqual(errors, []);
   console.log(`Storage selection, picker cancellation, migration confirmation, running layout, failure and backup location passed (${platform}, ${process.env.CAGE_TEST_BROWSER || "chromium"}, ${page.viewportSize().width}px; status gap ${geometry.statusTop - geometry.buttonsBottom}px)`);
 } finally { await browser.close(); }

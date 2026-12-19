@@ -1,3 +1,5 @@
+//go:build !cage_cloud
+
 package cli
 
 import (
@@ -9,9 +11,9 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/sylvinus/agent-vm/internal/guard"
-	"github.com/sylvinus/agent-vm/internal/netguard"
-	"github.com/sylvinus/agent-vm/internal/state"
+	"github.com/Lee-xeo/Claude-Cage/internal/guard"
+	"github.com/Lee-xeo/Claude-Cage/internal/netguard"
+	"github.com/Lee-xeo/Claude-Cage/internal/state"
 )
 
 // The network and guarded-files policies are read when a VM boots, by its

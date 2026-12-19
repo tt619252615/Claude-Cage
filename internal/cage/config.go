@@ -15,10 +15,13 @@ import (
 	"time"
 	_ "time/tzdata"
 
-	"github.com/sylvinus/agent-vm/internal/guestprofile"
+	"github.com/Lee-xeo/Claude-Cage/internal/guestprofile"
+	"github.com/Lee-xeo/Claude-Cage/internal/host"
 )
 
-const ConfigEnv = "CLAUDE_CAGE_CONFIG"
+const ConfigEnv = host.ConfigEnv
+
+var ErrContainerOnly = errors.New("此云端服务仅支持容器环境。请使用完整版管理已有虚拟机。")
 
 type Config struct {
 	GuestProfile    *guestprofile.Profile `json:"-"`
@@ -29,6 +32,11 @@ type Config struct {
 	Locale          string                `json:"locale"`
 	BrowserLanguage string                `json:"browser_language"`
 	ExitPolicy      ExitPolicy            `json:"exit_policy"`
+	// DNS holds backup and bootstrap resolvers from dns.json beside this file.
+	DNS DNSOptions `json:"-"`
+	// TLSClientHelloSplit is loaded from workbench.json beside this file so
+	// older versions with DisallowUnknownFields on config.json stay compatible.
+	TLSClientHelloSplit bool `json:"-"`
 }
 
 func DefaultConfig() Config {
@@ -55,8 +63,23 @@ func Load(path string) (Config, error) {
 	if err = c.Validate(); err != nil {
 		return c, err
 	}
+	if c.DNS, err = loadDNSOptions(filepath.Dir(path)); err != nil {
+		return c, err
+	}
+	c.TLSClientHelloSplit = loadTLSClientHelloSplit(filepath.Dir(path))
 	c.GuestProfile, err = guestprofile.Load(filepath.Dir(path))
 	return c, err
+}
+
+func loadTLSClientHelloSplit(dir string) bool {
+	var prefs struct {
+		TLSClientHelloSplit bool `json:"tls_client_hello_split"`
+	}
+	data, err := os.ReadFile(filepath.Join(dir, "workbench.json"))
+	if err != nil || len(data) > 1<<20 || json.Unmarshal(data, &prefs) != nil {
+		return false
+	}
+	return prefs.TLSClientHelloSplit
 }
 
 func (c Config) Validate() error {
@@ -78,9 +101,11 @@ func (c Config) Validate() error {
 	if u.Path != "" || u.RawQuery != "" || u.Fragment != "" {
 		return errors.New("proxy URL must not contain a path, query or fragment")
 	}
-	d, err := url.Parse(c.DNSURL)
-	if err != nil || d.Scheme != "https" || d.Hostname() == "" || d.User != nil || d.Fragment != "" {
-		return errors.New("DNS URL must be an HTTPS DNS-over-HTTPS endpoint")
+	if _, err := validDoH(c.DNSURL); err != nil {
+		return err
+	}
+	if err := c.DNS.Validate(); err != nil {
+		return err
 	}
 	if c.Timezone == "" || c.Timezone == "Local" {
 		return errors.New("timezone must be an explicit IANA name, e.g. Etc/UTC")

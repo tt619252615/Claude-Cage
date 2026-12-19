@@ -7,8 +7,8 @@ import re
 import socket
 import sys
 
-directory = (Path('/run/cage-phone-desktop/input') if os.environ.get('CAGE_PHONE_DESKTOP_INPUT') == '1'
-             else Path.home() / '.cache' / 'cage-input')
+directory = (Path('/run/phone-desktop/input') if os.environ.get('PHONE_INPUT') == '1'
+             else Path.home() / '.cache' / 'input-method')
 socket_path = directory / 'input.sock'
 limit = 32768
 
@@ -66,6 +66,7 @@ IBus.init()
 active = None
 engines = []
 probe_key = 0xffd5  # F24: consumed by this engine to refresh Chromium's caret.
+probe_wait = 0.3  # Longest wait for the probe key before a field counts as unavailable.
 
 
 def prepare_probe():
@@ -97,7 +98,7 @@ probe_ready = prepare_probe()
 
 
 class Engine(IBus.Engine):
-    __gtype_name__ = 'CageInputEngine'
+    __gtype_name__ = 'BridgeInputEngine'
 
     def __init__(self, **args):
         super().__init__(**args)
@@ -175,8 +176,8 @@ if not bus.is_connected():
 class Factory(IBus.Factory):
     def do_create_engine(self, name):
         options = dict(connection=bus.get_connection(),
-                       object_path='/org/freedesktop/IBus/Cage/' + str(len(engines)))
-        # Ubuntu 22.04's IBus uses the original per-context focus signals.
+                       object_path='/org/freedesktop/IBus/HostInput/' + str(len(engines)))
+        # Older IBus releases use the original per-context focus signals.
         # Newer IBus can reuse engines and supplies the explicit focus ID.
         if IBus.Engine.find_property('has-focus-id') is not None:
             options['has_focus_id'] = True
@@ -186,12 +187,12 @@ class Factory(IBus.Factory):
 
 
 factory = Factory(connection=bus.get_connection(), object_path=IBus.PATH_FACTORY)
-component = IBus.Component(name='org.freedesktop.IBus.Cage', description='Cage host input',
-                           version='1', license='MIT', author='Cage', homepage='',
+component = IBus.Component(name='org.freedesktop.IBus.HostInput', description='Host input',
+                           version='1', license='MIT', author='', homepage='',
                            command_line='', textdomain='')
-component.add_engine(IBus.EngineDesc(name='cage-host', longname='Cage Host Input',
+component.add_engine(IBus.EngineDesc(name='host-input', longname='Host Input',
                                    description='Host input transport', language='en',
-                                   license='MIT', author='Cage', icon='', layout='us'))
+                                   license='MIT', author='', icon='', layout='us'))
 if not bus.register_component(component):
     raise RuntimeError('Private input engine unavailable')
 
@@ -214,7 +215,7 @@ def utf16_index(text, offset):
 def apply(value):
     engine = active
     mode = value.get('mode')
-    if mode in ('phone-status', 'phone-text', 'phone-char') and os.environ.get('CAGE_PHONE_DESKTOP_INPUT') == '1':
+    if mode in ('phone-status', 'phone-text', 'phone-char') and os.environ.get('PHONE_INPUT') == '1':
         if engine is None or not engine.reachable or not engine.context:
             return {'available': False}
         password = engine.purpose in (8, 9)
@@ -310,25 +311,38 @@ class Handler(socketserver.StreamRequestHandler):
 
             def probe():
                 engine = active
-                desktop_probe = (os.environ.get('CAGE_PHONE_DESKTOP_INPUT') == '1' and
+                desktop_probe = (os.environ.get('PHONE_INPUT') == '1' and
                                  value.get('mode') in ('phone-status', 'phone-text', 'phone-char'))
                 ordinary_probe = value.get('mode') in ('status', 'begin') and engine is not None and engine.purpose not in (8, 9)
                 if probe_ready and engine is not None and (desktop_probe or ordinary_probe):
-                    engine.probing = True
-                    engine.probe_seen = False
-                    subprocess.Popen(['xdotool', 'key', '--delay', '0', 'F24'],
-                                     stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                    # Overlapping requests share one probe: a second F24 must
+                    # not reset the answer the first one is waiting for.
+                    if not engine.probing:
+                        engine.probing = True
+                        engine.probe_seen = False
+                        engine.probe_deadline = time.monotonic() + probe_wait
+                        subprocess.Popen(['xdotool', 'key', '--delay', '0', 'F24'],
+                                         stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 
                     def finish():
-                        engine.probing = False
-                        engine.reachable = engine.probe_seen and engine is active
-                        return dispatch()
-                    GLib.timeout_add(45, finish)
+                        # Answer as soon as the key arrives. A busy guest can
+                        # take longer than a fixed delay to deliver it, which
+                        # reported a focused field as unavailable.
+                        if engine.probing:
+                            if not engine.probe_seen and engine is active and time.monotonic() < engine.probe_deadline:
+                                return True
+                            engine.probing = False
+                            engine.reachable = engine.probe_seen and engine is active
+                        dispatch()
+                        return False
+                    GLib.timeout_add(15, finish)
                 else:
                     dispatch()
                 return False
 
-            GLib.idle_add(probe)
+            # Run alongside IBus events and the focus timer. Idle priority
+            # can starve until the request times out on a busy main loop.
+            GLib.idle_add(probe, priority=GLib.PRIORITY_DEFAULT)
             if not done.wait(2):
                 result = {'error': 'Input bridge timed out'}
             self.wfile.write((json.dumps(result, separators=(',', ':')) + '\n').encode())
@@ -352,7 +366,7 @@ def activate():
     def finish(source, result):
         if source.set_global_engine_async_finish(result):
             (directory / 'ready').touch(mode=0o600)
-    bus.set_global_engine_async('cage-host', 10000, None, finish)
+    bus.set_global_engine_async('host-input', 10000, None, finish)
     return False
 
 

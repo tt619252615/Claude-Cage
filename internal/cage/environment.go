@@ -7,8 +7,9 @@ import (
 	"path/filepath"
 	"strings"
 
-	"github.com/sylvinus/agent-vm/internal/paths"
-	"github.com/sylvinus/agent-vm/internal/vmname"
+	"github.com/Lee-xeo/Claude-Cage/internal/paths"
+	"github.com/Lee-xeo/Claude-Cage/internal/storagepath"
+	"github.com/Lee-xeo/Claude-Cage/internal/vmname"
 )
 
 type EnvironmentRecord struct {
@@ -38,7 +39,7 @@ func DefaultEnvironmentDir(profile string) string {
 	path := filepath.Clean(profile) + "-downloads"
 	if home, err := os.UserHomeDir(); err == nil {
 		defaultProfile := filepath.Join(home, ".claude-cage")
-		if !paths.Equal(profile, defaultProfile) && StorageContains(defaultProfile, profile) {
+		if !paths.Equal(profile, defaultProfile) && storagepath.Contains(defaultProfile, profile) {
 			if relative, err := filepath.Rel(defaultProfile, profile); err == nil {
 				path = filepath.Join(defaultProfile+"-downloads", relative)
 			}
@@ -87,12 +88,11 @@ func InstanceName(profile, workspace string) string {
 		workspace = saved.IdentityDirectory
 	}
 	home := filepath.Join(profile, "state", "lima")
-	_, err := os.Stat(filepath.Join(profile, locationFile))
+	_, err := os.Stat(filepath.Join(profile, storagepath.LocationFile))
 	logical := err == nil
-	if logical {
-		if real, e := filepath.EvalSymlinks(profile); e == nil {
-			home = filepath.Join(real, "state", "lima")
-		}
+	if effective, e := ProfileLimaHome(profile, logical); e == nil {
+		home = effective
+		logical = true // The effective home is already resolved as needed.
 	}
 	dir := paths.Host(filepath.Clean(workspace))
 	expected := vmname.HomeLimit(home, logical).Name(dir)

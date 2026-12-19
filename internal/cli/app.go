@@ -1,3 +1,5 @@
+//go:build !cage_cloud
+
 package cli
 
 import (
@@ -7,16 +9,18 @@ import (
 	"path/filepath"
 	"sync"
 
-	"github.com/sylvinus/agent-vm/internal/cage"
-	"github.com/sylvinus/agent-vm/internal/paths"
-	"github.com/sylvinus/agent-vm/internal/state"
-	"github.com/sylvinus/agent-vm/internal/ui"
-	"github.com/sylvinus/agent-vm/internal/vm"
-	"github.com/sylvinus/agent-vm/internal/vmname"
+	"github.com/Lee-xeo/Claude-Cage/internal/cage"
+	"github.com/Lee-xeo/Claude-Cage/internal/paths"
+	"github.com/Lee-xeo/Claude-Cage/internal/state"
+	"github.com/Lee-xeo/Claude-Cage/internal/storagepath"
+	"github.com/Lee-xeo/Claude-Cage/internal/ui"
+	"github.com/Lee-xeo/Claude-Cage/internal/vm"
+	"github.com/Lee-xeo/Claude-Cage/internal/vmname"
 )
 
 // app is what the commands work with.
 type app struct {
+	vmDir          string // Explicit VM directory for this invocation; empty uses the caller directory.
 	io             IO
 	ui             *ui.UI
 	state          state.Dir
@@ -184,7 +188,7 @@ func newApp(io IO) (*app, error) {
 	if config := os.Getenv(cage.ConfigEnv); config != "" {
 		e.migrate = nil
 		e.cageProfile = filepath.Dir(config)
-		e.privateStorage, err = cage.StoragePrivatePaths(filepath.Dir(config))
+		e.privateStorage, err = storagepath.Private(filepath.Dir(config))
 		if err != nil {
 			return nil, err
 		}

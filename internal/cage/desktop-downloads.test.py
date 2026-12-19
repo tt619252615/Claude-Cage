@@ -1,11 +1,15 @@
+import errno
 import importlib.util
 import json
 import os
 from pathlib import Path
+import shutil
 import sys
 import tempfile
 import threading
+import time
 import unittest
+from unittest import mock
 
 
 def load(name, filename):
@@ -86,6 +90,82 @@ class DesktopDownloadsTests(unittest.TestCase):
         item = self.wait()
         self.assertEqual(item['state'], 'saved')
         self.assertEqual(Path(item['path']).read_bytes(), b'')
+
+    def test_rename_while_open_waits_for_remaining_writes_and_close(self):
+        # Electron/Chromium renames an active Unconfirmed download into the
+        # SaveFile destination while keeping its file descriptor open for
+        # writing. Neither a 0-byte prefix nor a partial prefix may be published.
+        staging = self.root / 'unconfirmed'
+        staging.mkdir()
+        for label, prefix in (('empty-prefix', b''), ('partial-prefix', b'A' * (2 * 65536))):
+            with self.subTest(label=label):
+                self.finished.clear()
+                target = Path(self.manager.begin(f'{label}.mp4'))
+                temp = staging / f'Unconfirmed-{label}.crdownload'
+                remaining = bytes(range(256)) * 4096  # 1 MiB written after rename
+                fd = os.open(temp, os.O_RDWR | os.O_CREAT | os.O_EXCL, 0o600)
+                try:
+                    if prefix:
+                        os.write(fd, prefix)
+                    os.rename(temp, target)
+                    self.assertFalse(self.finished.wait(.15))
+                    self.assertEqual(self.manager.snapshot()[0]['state'], 'downloading')
+                    self.assertFalse((self.workspace / 'Downloads' / target.name).exists())
+                    for offset in range(0, len(remaining), 65536):
+                        os.write(fd, remaining[offset:offset + 65536])
+                    self.assertFalse(self.finished.wait(.1))
+                finally:
+                    os.close(fd)
+                item = self.wait()
+                expected = prefix + remaining
+                self.assertEqual(item['state'], 'saved')
+                self.assertEqual(item['receivedBytes'], len(expected))
+                self.assertEqual(Path(item['path']).read_bytes(), expected)
+
+    def test_rename_while_open_without_further_writes_completes_on_close(self):
+        staging = self.root / 'unconfirmed-complete'
+        staging.mkdir()
+        target = Path(self.manager.begin('already-written.mp4'))
+        temp = staging / 'Unconfirmed.crdownload'
+        payload = b'complete-before-rename'
+        fd = os.open(temp, os.O_RDWR | os.O_CREAT | os.O_EXCL, 0o600)
+        try:
+            os.write(fd, payload)
+            os.rename(temp, target)
+            self.assertFalse(self.finished.wait(.15))
+        finally:
+            os.close(fd)
+        item = self.wait()
+        self.assertEqual(item['state'], 'saved')
+        self.assertEqual(Path(item['path']).read_bytes(), payload)
+
+    def test_rename_while_open_canceled_by_unlink_marks_canceled(self):
+        staging = self.root / 'unconfirmed-cancel'
+        staging.mkdir()
+        target = Path(self.manager.begin('aborted.mp4'))
+        temp = staging / 'Unconfirmed.crdownload'
+        fd = os.open(temp, os.O_RDWR | os.O_CREAT | os.O_EXCL, 0o600)
+        try:
+            os.write(fd, b'partial')
+            os.rename(temp, target)
+            self.assertFalse(self.finished.wait(.1))
+            target.unlink()
+        finally:
+            os.close(fd)
+        item = self.wait()
+        self.assertEqual(item['state'], 'canceled')
+        self.assertFalse((self.workspace / 'Downloads').exists())
+
+    def test_proc_fallback_detects_open_writer_when_leases_unavailable(self):
+        path = self.root / 'fallback.mp4'
+        fd = os.open(path, os.O_RDWR | os.O_CREAT | os.O_EXCL, 0o600)
+        try:
+            with mock.patch.object(downloads.fcntl, 'fcntl', side_effect=OSError(errno.EOPNOTSUPP, 'unsupported')):
+                self.assertEqual(downloads.target_writer_state(path), 'open')
+        finally:
+            os.close(fd)
+        with mock.patch.object(downloads.fcntl, 'fcntl', side_effect=OSError(errno.EOPNOTSUPP, 'unsupported')):
+            self.assertEqual(downloads.target_writer_state(path), 'closed')
 
     def test_failed_copy_can_retry_after_restart_but_incomplete_cannot(self):
         def fail(*args):
@@ -199,6 +279,144 @@ class DesktopDownloadsTests(unittest.TestCase):
                 log.close()
                 server.shutdown()
                 server.server_close()
+
+
+class DesktopDownloadsDirectoryTests(unittest.TestCase):
+    def test_downloads_directory_isolates_account_desktop_instances(self):
+        base = Path.home() / '.local/share/workbench/desktop-downloads'
+        account_id = 'a' * 24
+        self.assertEqual(downloads.downloads_directory(None), base)
+        self.assertEqual(downloads.downloads_directory('/run/desktop-session'), base)
+        self.assertEqual(downloads.downloads_directory(f'/run/desktop-{account_id}'), base / f'desktop-{account_id}')
+        self.assertEqual(downloads.downloads_directory('/run/desktop-not-valid'), base)
+
+    def test_user_home_downloads_export_on_reveal_and_reject_hidden_or_symlinks(self):
+        root = Path(tempfile.mkdtemp(prefix='cage-user-dl-'))
+        self.addCleanup(shutil.rmtree, root, True)
+        home = root / 'home'
+        user_downloads = home / 'Downloads'
+        user_downloads.mkdir(parents=True)
+        workspace = root / 'workspace'
+        workspace.mkdir()
+        manager = downloads.Downloads(root / 'private', str(workspace), copy.copy_to_workspace, home_dir=home)
+        self.addCleanup(manager.close)
+
+        # Empty $HOME/Downloads directory opens the host Downloads transfer directory.
+        empty_dir = manager.resolve_open(str(user_downloads))
+        self.assertEqual(empty_dir['path'], str(workspace / 'Downloads'))
+        self.assertTrue(empty_dir['directory'])
+        self.assertTrue((workspace / 'Downloads').is_dir())
+
+        # Direct download placed in $HOME/Downloads (without SaveFile portal) exports on demand.
+        ppt = user_downloads / '季度汇报.pptx'
+        ppt.write_bytes(b'ppt-v1')
+        first = manager.resolve_open(str(ppt))
+        self.assertIn('download_id', first)
+        self.assertFalse(first['directory'])
+        self.assertEqual(Path(first['path']).read_bytes(), b'ppt-v1')
+        snap = manager.snapshot()[0]
+        self.assertEqual(snap['id'], first['download_id'])
+        self.assertIs(snap['autoPrompt'], False)
+        self.assertNotIn('sourcePath', snap)
+        self.assertNotIn('sourceStat', snap)
+
+        # Repeated Show in Folder reuses the same download record without duplicating files.
+        second = manager.resolve_open(str(ppt))
+        self.assertEqual(second['download_id'], first['download_id'])
+        self.assertEqual(second['path'], first['path'])
+        self.assertEqual(len(list((workspace / 'Downloads').iterdir())), 1)
+
+        # Opening $HOME/Downloads now associates with the published download.
+        folder = manager.resolve_open(str(user_downloads))
+        self.assertEqual(folder['download_id'], first['download_id'])
+        self.assertTrue(folder['directory'])
+
+        # Updating the file on disk publishes the new content under a new download_id.
+        ppt.write_bytes(b'ppt-v2-updated')
+        third = manager.resolve_open(str(ppt))
+        self.assertNotEqual(third['download_id'], first['download_id'])
+        self.assertEqual(Path(third['path']).read_bytes(), b'ppt-v2-updated')
+
+        # Sensitive dotfiles, symlinks, and paths outside $HOME are never exported.
+        ssh_dir = home / '.ssh'
+        ssh_dir.mkdir()
+        secret_key = ssh_dir / 'id_ed25519'
+        secret_key.write_bytes(b'private-key')
+        self.assertEqual(manager.resolve_open(str(secret_key)), {'path': str(secret_key)})
+
+        outside = root / 'outside.txt'
+        outside.write_bytes(b'outside')
+        link = user_downloads / 'escape.txt'
+        link.symlink_to(outside)
+        self.assertEqual(manager.resolve_open(str(link)), {'path': str(link)})
+        self.assertEqual(manager.resolve_open('/etc/passwd'), {'path': '/etc/passwd'})
+
+    @unittest.skipUnless(sys.platform == 'linux', 'writer detection uses the guest kernel')
+    def test_reveal_waits_for_writer_to_close(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            home = Path(tmp) / 'home'
+            folder = home / 'Downloads'
+            folder.mkdir(parents=True)
+            workspace = Path(tmp) / 'shared'
+            workspace.mkdir()
+            manager = downloads.Downloads(Path(tmp) / 'private', str(workspace), copy.copy_to_workspace, home_dir=home)
+            target = folder / 'slides.pptx'
+            with target.open('wb') as output:
+                output.write(b'first')
+                output.flush()
+                with self.assertRaisesRegex(ValueError, '稍后重试'):
+                    manager.resolve_open(str(target))
+                self.assertEqual(manager.snapshot(), [])
+                output.write(b' second')
+            result = manager.resolve_open(str(target))
+            self.assertEqual(Path(result['path']).read_bytes(), b'first second')
+
+    @unittest.skipUnless(sys.platform == 'linux', 'inotify user Downloads watcher runs on Linux')
+    def test_user_downloads_watcher_auto_publishes_and_deduplicates(self):
+        root = Path(tempfile.mkdtemp(prefix='cage-watch-dl-'))
+        self.addCleanup(shutil.rmtree, root, True)
+        home = root / 'home'
+        home.mkdir()
+        workspace = root / 'workspace'
+        workspace.mkdir()
+        manager = downloads.Downloads(
+            root / 'private', str(workspace), copy.copy_to_workspace,
+            home_dir=home, watch_user_downloads=True,
+        )
+        self.addCleanup(manager.close)
+        # Second instance sharing the same home skips duplicate watching via flock.
+        second = downloads.Downloads(
+            root / 'private-2', str(workspace), copy.copy_to_workspace,
+            home_dir=home, watch_user_downloads=True,
+        )
+        self.addCleanup(second.close)
+        self.assertIsNone(second._watcher_lock_fd)
+
+        user_downloads = home / 'Downloads'
+        # Temporary Chromium files and hidden files must be ignored.
+        temp_file = user_downloads / 'deck.pptx.crdownload'
+        temp_file.write_bytes(b'partial')
+        hidden = user_downloads / '.hidden.pptx'
+        hidden.write_bytes(b'hidden')
+        # Rename into final name triggers auto-publish.
+        final = user_downloads / 'deck.pptx'
+        temp_file.rename(final)
+        deadline = time.monotonic() + 5
+        while time.monotonic() < deadline:
+            snap = manager.snapshot()
+            if snap and snap[0]['state'] == 'saved':
+                break
+            time.sleep(0.05)
+        snap = manager.snapshot()
+        self.assertEqual(len(snap), 1)
+        self.assertEqual(snap[0]['name'], 'deck.pptx')
+        self.assertNotIn('autoPrompt', snap[0])
+        self.assertEqual(Path(snap[0]['path']).read_bytes(), b'partial')
+
+        # Show in Folder reuses the auto-published download_id cleanly.
+        resolved = manager.resolve_open(str(final))
+        self.assertEqual(resolved['download_id'], snap[0]['id'])
+        self.assertEqual(resolved['path'], snap[0]['path'])
 
 
 if __name__ == '__main__':

@@ -20,13 +20,9 @@ import (
 
 	"al.essio.dev/pkg/shellescape"
 	"github.com/coreos/go-semver/semver"
-	"github.com/mattn/go-isatty"
-	"github.com/sirupsen/logrus"
-	"github.com/sylvinus/agent-vm/internal/guestprofile"
-
 	"github.com/lima-vm/lima/v2/pkg/driver/external/server"
 	"github.com/lima-vm/lima/v2/pkg/driverutil"
-	"github.com/lima-vm/lima/v2/pkg/guestidentity"
+	"github.com/lima-vm/lima/v2/pkg/imgutil/nativeimgutil"
 	"github.com/lima-vm/lima/v2/pkg/instance"
 	"github.com/lima-vm/lima/v2/pkg/limatmpl"
 	"github.com/lima-vm/lima/v2/pkg/limatype"
@@ -34,15 +30,21 @@ import (
 	"github.com/lima-vm/lima/v2/pkg/limatype/filenames"
 	"github.com/lima-vm/lima/v2/pkg/limayaml"
 	"github.com/lima-vm/lima/v2/pkg/networks/reconcile"
-	"github.com/lima-vm/lima/v2/pkg/osutil"
 	"github.com/lima-vm/lima/v2/pkg/sshutil"
 	"github.com/lima-vm/lima/v2/pkg/store"
 	"github.com/lima-vm/lima/v2/pkg/yqutil"
-	"github.com/sylvinus/agent-vm/internal/vmname"
+	"github.com/mattn/go-isatty"
+	"github.com/sirupsen/logrus"
 
-	"github.com/sylvinus/agent-vm/internal/cage"
-	"github.com/sylvinus/agent-vm/internal/limaembed"
-	"github.com/sylvinus/agent-vm/internal/paths"
+	"github.com/Lee-xeo/Claude-Cage/internal/cage"
+	"github.com/Lee-xeo/Claude-Cage/internal/durable"
+	"github.com/Lee-xeo/Claude-Cage/internal/guestprofile"
+	"github.com/Lee-xeo/Claude-Cage/internal/host"
+	"github.com/Lee-xeo/Claude-Cage/internal/limaembed"
+	"github.com/Lee-xeo/Claude-Cage/internal/paths"
+	"github.com/Lee-xeo/Claude-Cage/internal/storagepath"
+	"github.com/Lee-xeo/Claude-Cage/internal/vmname"
+	"github.com/Lee-xeo/Claude-Cage/shared/guestidentity"
 )
 
 // Lima runs VMs with the Lima built into agent-vm, as limactl's commands
@@ -97,6 +99,42 @@ func UserLimaHome() string {
 		return os.Getenv("LIMA_HOME")
 	}
 	return userLimaHome
+}
+
+// Environ is os.Environ for a program this process starts. WithLimaAt sets
+// LIMA_HOME and CAGE_LOGICAL_LIMA_HOME for a while, under limaHomeMu: the
+// snapshot is taken under it too, so a program started meanwhile never
+// inherits those passing values.
+func Environ() []string {
+	limaHomeMu.Lock()
+	defer limaHomeMu.Unlock()
+	return os.Environ()
+}
+
+// ChildEnv is this process's environment for another agent-vm process. The
+// LIMA_HOME NewLima set is for Lima's packages here only: a child would take
+// it for the user's own and refuse to share it with its VMs. Like Environ,
+// it never holds the values WithLimaAt sets for a while.
+func ChildEnv() []string {
+	limaHomeMu.Lock()
+	set, user := limaHomeSet, userLimaHome
+	env := os.Environ()
+	limaHomeMu.Unlock()
+	if set == "" {
+		return env
+	}
+	kept := make([]string, 0, len(env)+1)
+	for _, entry := range env {
+		key, _, _ := strings.Cut(entry, "=")
+		if key == "LIMA_HOME" || runtime.GOOS == "windows" && strings.EqualFold(key, "LIMA_HOME") {
+			continue
+		}
+		kept = append(kept, entry)
+	}
+	if user != "" {
+		kept = append(kept, "LIMA_HOME="+user)
+	}
+	return kept
 }
 
 // prepare writes the embedded share once, and points Lima's template store
@@ -176,7 +214,21 @@ func (l *Lima) Get(ctx context.Context, name string) (*Instance, error) {
 	if err != nil {
 		return nil, err
 	}
-	return fromLima(inst), nil
+	out := fromLima(inst)
+	if out.Status != Running {
+		out.DiskFormat = diskFormat(inst.Dir)
+	}
+	return out, nil
+}
+
+// diskFormat is the format of the disk in the instance folder dir, empty
+// when there is none yet or it cannot be read.
+func diskFormat(dir string) string {
+	format, err := nativeimgutil.DetectFormat(filepath.Join(dir, filenames.Disk))
+	if err != nil {
+		return ""
+	}
+	return format
 }
 
 func (l *Lima) inspect(ctx context.Context, name string) (*limatype.Instance, error) {
@@ -246,12 +298,6 @@ func fromLima(inst *limatype.Instance) *Instance {
 // exprs are the yq expressions of s, as limactl's edit flags make them.
 func exprs(s Settings) ([]string, error) {
 	var e []string
-	if s.macOSInstaller != nil {
-		e = append(e, fmt.Sprintf(".vmOpts.qemu.macOS.installer = %t", *s.macOSInstaller))
-	}
-	if s.macOSTimezone != "" {
-		e = append(e, ".timezone = "+strconv.Quote(s.macOSTimezone))
-	}
 	if s.CPUs > 0 {
 		e = append(e, fmt.Sprintf(".cpus = %d", s.CPUs))
 	}
@@ -272,7 +318,16 @@ func exprs(s Settings) ([]string, error) {
 		// default 127.0.0.1 leaves the listeners on 0.0.0.0 forwarded.
 		// Last, after the VM's own rules, which win (Lima takes the first
 		// rule that matches); one made earlier is replaced, not repeated.
-		e = append(e, fmt.Sprintf(`.portForwards = ((.portForwards // []) | map(select(((.guestPortRange // []) | join("-")) != "%d-%d"))) + [{"guestIP": "0.0.0.0", "guestIPMustBeZero": false, "guestPortRange": [%d, %d], "proto": "any", "ignore": true}]`, ephemeralPorts[0], ephemeralPorts[1], ephemeralPorts[0], ephemeralPorts[1]))
+		for _, ports := range append([][2]int{ephemeralPorts, hostToolsPort}, guestOnlyPorts...) {
+			e = append(e, fmt.Sprintf(`.portForwards = ((.portForwards // []) | map(select(((.guestPortRange // []) | join("-")) != "%d-%d"))) + [{"guestIP": "0.0.0.0", "guestIPMustBeZero": false, "guestPortRange": [%d, %d], "proto": "any", "ignore": true}]`, ports[0], ports[1], ports[0], ports[1]))
+		}
+	}
+	if s.noImplicitPortForwards {
+		// Lima adds an implicit host listener for every other guest listener.
+		// Put the ignore rule last, so user-configured forwards still win.
+		const catchAll = `{"guestIP":"0.0.0.0","guestIPMustBeZero":false,"guestPortRange":[1,65535],"proto":"any","ignore":true}`
+		const keepOtherRules = `map(select(.ignore != true or .guestIP != "0.0.0.0" or .guestIPMustBeZero != false or .proto != "any" or ((.guestPortRange // []) | join("-")) != "1-65535"))`
+		e = append(e, `.portForwards = ((.portForwards // []) | `+keepOtherRules+`) + [`+catchAll+`]`)
 	}
 	if s.MountType != nil {
 		if *s.MountType == "" {
@@ -299,7 +354,33 @@ func exprs(s Settings) ([]string, error) {
 	return e, nil
 }
 
+// ValidateName reports whether Lima can create an instance with this name.
+func (l *Lima) ValidateName(name string) error {
+	if err := dirnames.ValidateInstName(name); err != nil {
+		if strings.Contains(err.Error(), "greater than maximum length") {
+			return fmt.Errorf("%w: %v", ErrNameTooLong, err)
+		}
+		return err
+	}
+	home, err := dirnames.LimaDir()
+	if err != nil {
+		return err
+	}
+	if stable := os.Getenv("CAGE_LOGICAL_LIMA_HOME"); stable == "" || filepath.Clean(home) != filepath.Clean(stable) {
+		if physical, physErr := storagepath.Physical(home); physErr == nil {
+			home = physical
+		}
+	}
+	if err := cage.ValidateLimaSocketPath(filepath.Join(home, name)); err != nil {
+		return fmt.Errorf("%w: %w", ErrNameTooLong, err)
+	}
+	return nil
+}
+
 func (l *Lima) Create(ctx context.Context, name, template string, s Settings, log io.Writer) error {
+	if err := l.ValidateName(name); err != nil {
+		return err
+	}
 	if _, err := l.prepare(); err != nil {
 		return err
 	}
@@ -352,19 +433,11 @@ func (l *Lima) Create(ctx context.Context, name, template string, s Settings, lo
 				e = append(e, ".images = "+string(images))
 				// cloud-init rewrites Debian's mirror list after bootcmd.
 				// Configure it immediately before Lima installs dependencies.
-				e = append(e, `.provision += [{"mode": "dependency", "script": `+strconv.Quote(cage.DebianPrepareScript)+`}]`)
+				e = append(e, `.provision += [{"mode": "dependency", "script": `+strconv.Quote(cage.DebianPrepareScriptFor(os.Getenv(cage.DebianMirrorEnv)))+`}]`)
 			}
 			tz, _ := json.Marshal(cfg.Timezone)
 			e = append(e, ".propagateProxyEnv = false", `.env = {"http_proxy":"","https_proxy":"","ftp_proxy":"","no_proxy":"","HTTP_PROXY":"","HTTPS_PROXY":"","FTP_PROXY":"","NO_PROXY":"","ALL_PROXY":"","all_proxy":""}`, ".timezone = "+string(tz))
-			if tmpl.Config.OS != nil && *tmpl.Config.OS == limatype.DARWIN {
-				uid := 501
-				if tmpl.Config.User.UID != nil && *tmpl.Config.User.UID >= 501 && *tmpl.Config.User.UID <= 599 {
-					uid = int(*tmpl.Config.User.UID)
-				}
-				e = append(e, `.user.name = "cageprovision"`, `.user.home = "/Users/cageprovision"`, `.user.comment = "Cage Provisioning"`, fmt.Sprintf(".user.uid = %d", uid), `.video.display = "offscreen"`)
-			} else {
-				e = append(e, `.user.name = `+strconv.Quote(profile.WorkUser()), `.user.home = `+strconv.Quote(profile.WorkHomePath()), `.user.comment = ""`, ".user.uid = 1000")
-			}
+			e = append(e, `.user.name = `+strconv.Quote(profile.WorkUser()), `.user.home = `+strconv.Quote(profile.WorkHomePath()), `.user.comment = ""`, ".user.uid = 1000")
 		}
 		data, err := json.Marshal(identity)
 		if err != nil {
@@ -375,6 +448,15 @@ func (l *Lima) Create(ctx context.Context, name, template string, s Settings, lo
 			return err
 		}
 		_, err = instance.Create(ctx, name, tmpl.Bytes, false)
+		if err != nil {
+			// Lima's failed Create cleanup calls os.RemoveAll, which on Windows
+			// leaves behind 0o444 cloud-config.yaml/lima-version without lima.yaml.
+			if dir, dirErr := dirnames.InstanceDir(name); dirErr == nil {
+				if _, yamlErr := os.Lstat(filepath.Join(dir, filenames.LimaYAML)); errors.Is(yamlErr, os.ErrNotExist) {
+					_ = host.RemoveAllWritable(dir)
+				}
+			}
+		}
 		return err
 	})
 }
@@ -382,16 +464,16 @@ func (l *Lima) Create(ctx context.Context, name, template string, s Settings, lo
 // All three locations must supply the exact release pinned by the embedded
 // template. In particular, never accept an unpinned daily image on fallback.
 func cageDebianImages(images []limatype.Image) ([]byte, error) {
-	const upstream = "https://cloud.debian.org/images/cloud/"
+	upstream := debianImageMirrors[0].base
 	var candidates []limatype.Image
 	for _, img := range images {
 		suffix, ok := strings.CutPrefix(img.Location, upstream)
 		if !ok || img.Variant != "genericcloud" || img.Digest.Validate() != nil || img.Digest.Algorithm() != "sha512" {
 			continue
 		}
-		for _, base := range []string{upstream, "https://mirrors.nju.edu.cn/debian-cdimage/cloud/", "https://mirrors.ustc.edu.cn/debian-cdimage/cloud/"} {
+		for _, mirror := range debianImageMirrors {
 			candidate := img
-			candidate.Location = base + suffix
+			candidate.Location = mirror.base + suffix
 			candidates = append(candidates, candidate)
 		}
 	}
@@ -406,15 +488,8 @@ func (l *Lima) Clone(ctx context.Context, from, to string) error {
 	if err != nil {
 		return err
 	}
-	dir, err := dirnames.InstanceDir(to)
-	switch {
-	case err != nil && strings.Contains(err.Error(), "maximum length"):
-		return fmt.Errorf("%w: %v", ErrNameTooLong, err)
-	case err != nil:
+	if err := l.ValidateName(to); err != nil {
 		return err
-	}
-	if sock := filepath.Join(dir, filenames.LongestSock); len(sock) >= osutil.UnixPathMax {
-		return fmt.Errorf("%w: its sockets in %s would need %d characters, at most %d", ErrNameTooLong, filepath.Dir(dir), len(sock), osutil.UnixPathMax-1)
 	}
 	identity, err := guestidentity.New()
 	if err != nil {
@@ -433,6 +508,160 @@ func (l *Lima) Clone(ctx context.Context, from, to string) error {
 	return err
 }
 
+// IdentityInfo is the hardware identity read from a Lima instance.
+type IdentityInfo = guestprofile.IdentityInfo
+
+// WithLimaAt runs fn on the VMs of the Lima home home, as cmd/cage passes it
+// to Lima: logical is set when home must stay unresolved
+// (CAGE_LOGICAL_LIMA_HOME), as for moved storage. Unlike NewLima, both
+// variables are put back afterwards, so programs started next see the user's
+// own Lima home (#642). The lock covers fn: Lima reads them while it works.
+func WithLimaAt(home, stateDir string, logical bool, fn func(*Lima) error) error {
+	limaHomeMu.Lock()
+	defer limaHomeMu.Unlock()
+	saved, had := os.LookupEnv(logicalLimaHomeEnv)
+	var err error
+	if logical {
+		err = os.Setenv(logicalLimaHomeEnv, home)
+	} else {
+		err = os.Unsetenv(logicalLimaHomeEnv)
+	}
+	if err != nil {
+		return err
+	}
+	defer func() {
+		if had {
+			os.Setenv(logicalLimaHomeEnv, saved)
+		} else {
+			os.Unsetenv(logicalLimaHomeEnv)
+		}
+	}()
+	return withLimaHome(home, func() error { return fn(&Lima{stateDir: stateDir}) })
+}
+
+const logicalLimaHomeEnv = "CAGE_LOGICAL_LIMA_HOME"
+
+// CurrentIdentity reads the saved guest identity and hypervisor type for name.
+func (l *Lima) CurrentIdentity(ctx context.Context, name string) (IdentityInfo, error) {
+	inst, err := l.inspect(ctx, name)
+	if err != nil {
+		return IdentityInfo{}, err
+	}
+	info := IdentityInfo{
+		VMType:   inst.VMType,
+		Identity: inst.Config.GuestIdentity,
+	}
+	if _, statErr := os.Stat(filepath.Join(inst.Dir, filenames.VzIdentifier)); statErr == nil {
+		info.HasVZIdentifier = true
+	}
+	return info, nil
+}
+
+// RotateIdentity replaces the persisted guestIdentity of a stopped Lima VM,
+// removes any saved Apple Virtualization machine identifier so a fresh one is
+// created on next boot, and clears any stale cidata.iso.
+func (l *Lima) RotateIdentity(ctx context.Context, name string, next *guestidentity.Identity) (previous *guestidentity.Identity, vzReset bool, err error) {
+	if err := next.Validate(); err != nil {
+		return nil, false, err
+	}
+	inst, err := l.inspect(ctx, name)
+	if err != nil {
+		return nil, false, err
+	}
+	if inst.Status == limatype.StatusRunning {
+		return nil, false, fmt.Errorf("cannot rotate identity of the running VM %s", name)
+	}
+	previous = inst.Config.GuestIdentity
+	encoded, err := json.Marshal(next)
+	if err != nil {
+		return nil, false, err
+	}
+	if err := editLimaConfig(ctx, inst, ".guestIdentity = "+string(encoded)); err != nil {
+		return nil, false, err
+	}
+	vzPath := filepath.Join(inst.Dir, filenames.VzIdentifier)
+	if err := os.Remove(vzPath); err == nil {
+		vzReset = true
+	} else if !os.IsNotExist(err) {
+		return previous, false, err
+	}
+	_ = os.Remove(filepath.Join(inst.Dir, filenames.CIDataISO))
+	return previous, vzReset, nil
+}
+
+// SetGuestHostname updates the boot metadata of an existing stopped instance.
+func (l *Lima) SetGuestHostname(ctx context.Context, name, hostname string) error {
+	inst, err := l.inspect(ctx, name)
+	if err != nil {
+		return err
+	}
+	if inst.Status != limatype.StatusStopped || inst.Config.GuestIdentity == nil {
+		return errors.New("the Lima instance must be stopped and have a guest identity")
+	}
+	next := *inst.Config.GuestIdentity
+	next.Hostname = hostname
+	if err := next.Validate(); err != nil {
+		return err
+	}
+	if err := editLimaConfig(ctx, inst, ".guestIdentity.hostname = "+strconv.Quote(hostname)); err != nil {
+		return err
+	}
+	// The next start regenerates the cloud-init metadata from the updated YAML.
+	if err := os.Remove(filepath.Join(inst.Dir, filenames.CIDataISO)); err != nil && !os.IsNotExist(err) {
+		return err
+	}
+	return nil
+}
+
+func editLimaConfig(ctx context.Context, inst *limatype.Instance, expression string) error {
+	path := filepath.Join(inst.Dir, filenames.LimaYAML)
+	old, err := os.ReadFile(path)
+	if err != nil {
+		return err
+	}
+	updated, err := yqutil.EvaluateExpression(ctx, expression, old)
+	if err != nil {
+		return err
+	}
+	cfg, err := limayaml.LoadWithWarnings(ctx, updated, path)
+	if err != nil {
+		return err
+	}
+	if err := driverutil.ResolveVMType(cfg); err != nil {
+		return err
+	}
+	if err := limayaml.Validate(cfg, false); err != nil {
+		return err
+	}
+	f, err := os.CreateTemp(inst.Dir, filenames.LimaYAML+".*.tmp")
+	if err != nil {
+		return err
+	}
+	tempPath := f.Name()
+	cleanup := true
+	defer func() {
+		if cleanup {
+			_ = os.Remove(tempPath)
+		}
+	}()
+	if _, err = f.Write(updated); err != nil {
+		_ = f.Close()
+		return err
+	}
+	if err = f.Sync(); err != nil {
+		_ = f.Close()
+		return err
+	}
+	if err = f.Close(); err != nil {
+		return err
+	}
+	if err = os.Rename(tempPath, path); err != nil {
+		return err
+	}
+	cleanup = false
+	return nil
+}
+
 // Edit applies s as `limactl edit` does: the same checks, and nothing is
 // written when one fails.
 func (l *Lima) Edit(ctx context.Context, name string, s Settings) error {
@@ -442,6 +671,9 @@ func (l *Lima) Edit(ctx context.Context, name string, s Settings) error {
 	}
 	if inst.Status == limatype.StatusRunning {
 		return fmt.Errorf("cannot edit the running VM %s", name)
+	}
+	if err := pendingHostAgent(inst); err != nil {
+		return err
 	}
 	e, err := exprs(s)
 	if err != nil || len(e) == 0 {
@@ -497,6 +729,9 @@ func (l *Lima) Edit(ctx context.Context, name string, s Settings) error {
 	}
 	tmp := f.Name()
 	_, err = f.Write(y)
+	if err == nil {
+		err = f.Sync()
+	}
 	if cerr := f.Close(); err == nil {
 		err = cerr
 	}
@@ -508,8 +743,9 @@ func (l *Lima) Edit(ctx context.Context, name string, s Settings) error {
 	}
 	if err != nil {
 		os.Remove(tmp)
+		return err
 	}
-	return err
+	return durable.SyncDir(inst.Dir)
 }
 
 // sharesKept fails unless Lima reads every share as written: it expands Go
@@ -539,24 +775,29 @@ func sharesKept(want []Mount, got []limatype.Mount) error {
 var logMu sync.Mutex
 
 // withLog runs fn with Lima's logrus output going to log.
-// The installer runs with a bounded guest memory so the host keeps its page
-// cache for the disk images; 8 GiB is twice Apple's minimum.
-const macOSInstallerMemoryGiB = 8
-
-func macOSInstallerActive(config *limatype.LimaYAML) bool {
-	if config == nil || config.OS == nil || *config.OS != limatype.DARWIN {
-		return false
-	}
-	var options struct {
-		MacOS struct {
-			Installer bool `yaml:"installer"`
-		} `yaml:"macOS"`
-	}
-	return limayaml.Convert(config.VMOpts["qemu"], &options, "vmOpts.qemu") == nil && options.MacOS.Installer
-}
-
 // Until the guest's SSH server is up, the hostagent reports every refused
 // forwarding attempt. They remain in ha.stderr.log but are not progress.
+const (
+	// FirstBootIdleWait is how long a first boot may go without any new
+	// hostagent event or cloud-init output line.
+	FirstBootIdleWait = 10 * time.Minute
+	// FirstBootMaxWait bounds a first boot that keeps making progress.
+	FirstBootMaxWait = 2 * time.Hour
+)
+
+type firstBootKey struct{}
+
+// WithFirstBoot marks a start as the base system's first boot, which waits
+// for cloud-init with a progress-based timeout instead of the fixed one.
+func WithFirstBoot(ctx context.Context) context.Context {
+	return context.WithValue(ctx, firstBootKey{}, true)
+}
+
+func firstBoot(ctx context.Context) bool {
+	v, _ := ctx.Value(firstBootKey{}).(bool)
+	return v
+}
+
 type quietBootLog struct{ io.Writer }
 
 func (q quietBootLog) Write(p []byte) (int, error) {
@@ -575,6 +816,22 @@ func withLog(log io.Writer, fn func() error) error {
 	return fn()
 }
 
+// ErrStartPending means a hostagent already launched and may still boot the
+// instance. Callers must leave that start in place.
+var ErrStartPending = store.ErrHostAgentStarting
+
+func pendingHostAgent(inst *limatype.Instance) error {
+	for _, err := range inst.Errors {
+		if errors.Is(err, ErrStartPending) {
+			return err
+		}
+	}
+	if inst.Status != limatype.StatusRunning && inst.HostAgentPID != 0 {
+		return fmt.Errorf("%w: %s (PID %d)", ErrStartPending, inst.Name, inst.HostAgentPID)
+	}
+	return nil
+}
+
 func (l *Lima) Start(ctx context.Context, name string, log io.Writer) error {
 	share, err := l.prepare()
 	if err != nil {
@@ -587,6 +844,9 @@ func (l *Lima) Start(ctx context.Context, name string, log io.Writer) error {
 	if inst.Status == limatype.StatusRunning {
 		return nil
 	}
+	if err := pendingHostAgent(inst); err != nil {
+		return err
+	}
 	if inst.Config == nil {
 		return errors.Join(inst.Errors...)
 	}
@@ -594,33 +854,17 @@ func (l *Lima) Start(ctx context.Context, name string, log io.Writer) error {
 	// it is there already.
 	settings := Settings{noEphemeralPorts: true}
 	if configPath := os.Getenv(cage.ConfigEnv); configPath != "" {
+		settings.noImplicitPortForwards = true
 		allocation, loadErr := cage.LoadResourceAllocation(configPath)
 		if loadErr != nil {
 			return loadErr
 		}
-		settings.MemoryGiB, settings.CPUs, err = allocation.Limits()
-		if *inst.Config.OS == limatype.DARWIN && err == nil {
-			cfg, loadErr := cage.Load(configPath)
-			if loadErr != nil {
-				return loadErr
-			}
-			settings.macOSTimezone = cfg.Timezone
-			requirements, requirementErr := ReadMacOSResourceRequirements(inst.Dir)
-			if requirementErr != nil {
-				return requirementErr
-			}
-			settings.MemoryGiB, settings.CPUs, err = requirements.Limits(allocation)
-			if err == nil {
-				err = saveMacOSResourceRequirements(inst.Dir, requirements)
-			}
-			// Apple's installer is I/O bound. A large guest only competes with
-			// the host page cache; the user's allocation applies after install.
-			if err == nil && macOSInstallerActive(inst.Config) && settings.MemoryGiB > macOSInstallerMemoryGiB {
-				settings.MemoryGiB = macOSInstallerMemoryGiB
-			}
-		}
+		settings.MemoryGiB, settings.CPUs, err = allocation.StartLimits(log)
 		if err != nil {
 			return err
+		}
+		if !allocation.Automatic && allocation.DiskGiB > 0 && int64(allocation.DiskGiB)<<30 > inst.Disk {
+			settings.DiskGiB = allocation.DiskGiB
 		}
 	}
 	if err := l.Edit(ctx, name, settings); err != nil {
@@ -636,9 +880,8 @@ func (l *Lima) Start(ctx context.Context, name string, log io.Writer) error {
 		return err
 	}
 	var guestAgent string
-	// Lima always needs the Darwin helper for first boot. Windows and FreeBSD
-	// have no guest agent, and Linux plain mode works without one.
-	if *inst.Config.OS == limatype.DARWIN || (*inst.Config.OS == limatype.LINUX && !*inst.Config.Plain) {
+	// Linux plain mode works without a guest agent.
+	if *inst.Config.OS == limatype.LINUX && !*inst.Config.Plain {
 		guestAgent, err = share.GuestAgent(*inst.Config.OS, *inst.Config.Arch)
 		if err != nil {
 			return err
@@ -648,14 +891,29 @@ func (l *Lima) Start(ctx context.Context, name string, log io.Writer) error {
 		if err := reconcile.Reconcile(ctx, name); err != nil {
 			return err
 		}
+		// Lima writes cloud-config.yaml with 0o444 (Windows DOS ReadOnly); make it
+		// writable before hostagent regenerates it on restart.
+		_ = host.MakeTreeWritable(filepath.Join(inst.Dir, filenames.CloudConfig))
 		started := time.Now()
-		return vmStartError(instance.StartWithPaths(ctx, inst, false, false, "", guestAgent), inst.Dir, started)
+		progress := firstBoot(ctx)
+		if progress {
+			// A first boot installs packages through the selected proxy and
+			// may take long on a slow link. Follow cloud-init output and fail
+			// only when it stalls, within an overall bound (#281).
+			ctx = instance.WithWatchHostAgentTimeout(ctx, FirstBootMaxWait)
+			ctx = instance.WithWatchHostAgentIdleTimeout(ctx, FirstBootIdleWait)
+		}
+		err := instance.StartWithPaths(ctx, inst, false, progress, "", guestAgent)
+		return vmStartError(err, inst, started)
 	})
 }
 
 func (l *Lima) Stop(ctx context.Context, name string) error {
 	inst, err := l.inspect(ctx, name)
 	if err != nil {
+		return err
+	}
+	if err := errors.Join(inst.Errors...); errors.Is(err, ErrStartPending) {
 		return err
 	}
 	switch {
@@ -679,6 +937,9 @@ func (l *Lima) Delete(ctx context.Context, name string) error {
 	if err != nil {
 		return err
 	}
+	if err := errors.Join(inst.Errors...); errors.Is(err, ErrStartPending) {
+		return err
+	}
 	return withLog(io.Discard, func() error {
 		if inst.Status == limatype.StatusRunning {
 			if err := stopInstance(ctx, inst); err != nil {
@@ -689,6 +950,9 @@ func (l *Lima) Delete(ctx context.Context, name string) error {
 				return err
 			}
 		}
+		// Clear read-only attributes (e.g. Windows 0o444 cloud-config.yaml/lima-version)
+		// before Lima's instance.Delete calls os.RemoveAll.
+		_ = host.MakeTreeWritable(inst.Dir)
 		return errors.Join(instance.Delete(ctx, inst, true), reconcile.Reconcile(ctx, ""))
 	})
 }

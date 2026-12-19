@@ -1,3 +1,5 @@
+//go:build !cage_cloud
+
 package cli
 
 import (
@@ -10,9 +12,9 @@ import (
 
 	"github.com/docker/go-units"
 
-	"github.com/sylvinus/agent-vm/internal/paths"
-	"github.com/sylvinus/agent-vm/internal/vm"
-	"github.com/sylvinus/agent-vm/internal/vmname"
+	"github.com/Lee-xeo/Claude-Cage/internal/paths"
+	"github.com/Lee-xeo/Claude-Cage/internal/vm"
+	"github.com/Lee-xeo/Claude-Cage/internal/vmname"
 )
 
 // target is the VM `stop` and `rm` act on: the current directory's, or one
@@ -44,10 +46,10 @@ func (e *app) target(ctx context.Context, verb string, args []string) (name stri
 		return name, 0
 	case errors.Is(err, vm.ErrNotFound) && len(args) == 0:
 		fmt.Fprintln(e.io.Stderr, "No VM found for this directory.")
-		fmt.Fprintf(e.io.Stderr, "Run 'agent-vm list' to see existing VMs, then 'agent-vm %s <vm-name>'.\n", verb)
+		fmt.Fprintf(e.io.Stderr, "Run '%s list' to see existing VMs, then '%s %s <vm-name>'.\n", Command, Command, verb)
 	case errors.Is(err, vm.ErrNotFound):
 		fmt.Fprintf(e.io.Stderr, "Error: no such VM: %s\n", name)
-		fmt.Fprintln(e.io.Stderr, "Run 'agent-vm list' to see existing VMs.")
+		fmt.Fprintf(e.io.Stderr, "Run '%s list' to see existing VMs.\n", Command)
 	default:
 		fmt.Fprintf(e.io.Stderr, "Error: could not query Lima: %v\n", err)
 	}
@@ -61,7 +63,7 @@ func (e *app) stopCmd(ctx context.Context, args []string) int {
 	}
 	fmt.Fprintf(e.io.Stdout, "Stopping VM '%s'...\n", name)
 	if !e.stopVM(ctx, name) {
-		fmt.Fprintf(e.io.Stderr, "Error: VM '%s' is still running, or Lima cannot say. See 'agent-vm list'.\n", name)
+		fmt.Fprintf(e.io.Stderr, "Error: VM '%s' is still running, or Lima cannot say. See '%s list'.\n", name, Command)
 		return 1
 	}
 	fmt.Fprintln(e.io.Stdout, "VM stopped.")
@@ -70,11 +72,11 @@ func (e *app) stopCmd(ctx context.Context, args []string) int {
 
 // startVM starts name on b. Lima's hostagent outlives the command, so a start
 // that fails (the VM never came up) would leave it running, cut off: it is
-// stopped. Not after an interrupt: that start goes on in the background, as
+// stopped. A pending or interrupted start goes on in the background, as
 // limactl's does, and the next command finds the VM up.
 func (e *app) startVM(ctx context.Context, b vm.Backend, name string, log io.Writer) error {
 	err := b.Start(ctx, name, log)
-	if err != nil && ctx.Err() == nil {
+	if err != nil && ctx.Err() == nil && !errors.Is(err, vm.ErrStartPending) {
 		if stopErr := b.Stop(ctx, name); stopErr != nil {
 			err = errors.Join(err, fmt.Errorf("stopping VM '%s' failed, it may still be running: %w", name, stopErr))
 		}
@@ -88,9 +90,15 @@ func (e *app) stopVM(ctx context.Context, name string) bool {
 	if err != nil {
 		return false
 	}
-	_ = b.Stop(ctx, name)
+	stopErr := b.Stop(ctx, name)
 	inst, err := b.Get(ctx, name)
-	return err == nil && inst.Status == vm.Stopped
+	if err == nil && inst.Status == vm.Stopped {
+		return true
+	}
+	if stopErr != nil {
+		fmt.Fprintf(e.io.Stderr, "Error: %v\n", stopErr)
+	}
+	return false
 }
 
 func (e *app) rmCmd(ctx context.Context, args []string) int {
@@ -124,7 +132,7 @@ func (e *app) deleteVM(ctx context.Context, name string) bool {
 		_, err = b.Get(ctx, name)
 	}
 	if !errors.Is(err, vm.ErrNotFound) {
-		fmt.Fprintf(e.io.Stderr, "Error: could not delete VM '%s'. See 'agent-vm list', then retry.\n", name)
+		fmt.Fprintf(e.io.Stderr, "Error: could not delete VM '%s'. See '%s list', then retry.\n", name, Command)
 		return false
 	}
 	if err := e.state.Forget(name, vmname.Template); err != nil {

@@ -1,11 +1,13 @@
 package workbench
 
 import (
-	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"time"
+
+	"github.com/Lee-xeo/Claude-Cage/internal/diagnostics"
 )
 
 func (s *Server) browser(w http.ResponseWriter, r *http.Request) {
@@ -14,7 +16,7 @@ func (s *Server) browser(w http.ResponseWriter, r *http.Request) {
 		action = "tabs"
 	}
 	switch action {
-	case "tabs", "split", "new", "activate", "close", "navigate", "back", "forward", "reload", "editor", "editor-restart", "download-retry", "upload-finish", "upload-cancel", "resize", "wheel", "insert-text", "copy-context", "copy", "cut", "cookies", "settings", "extensions", "internal-page", "info":
+	case "tabs", "split", "new", "activate", "close", "navigate", "resume-authorization", "login-status", "back", "forward", "reload", "editor", "editor-restart", "download-retry", "download-discard", "upload-finish", "upload-cancel", "resize", "wheel", "insert-text", "copy-context", "copy", "cut", "cookies", "history", "settings", "extensions", "internal-page", "info":
 	default:
 		http.NotFound(w, r)
 		return
@@ -22,7 +24,12 @@ func (s *Server) browser(w http.ResponseWriter, r *http.Request) {
 	var input *browserInput
 	if r.Method != http.MethodGet {
 		input = &browserInput{}
-		if !readJSON(w, r, input) {
+		limit := int64(64 << 10)
+		if action == "cookies" {
+			// A selection can contain keys from every page of the cookie list.
+			limit = 1 << 20
+		}
+		if !readJSON(w, r, input, limit) {
 			return
 		}
 	}
@@ -37,9 +44,22 @@ func (s *Server) browser(w http.ResponseWriter, r *http.Request) {
 			status = http.StatusConflict
 		case errors.As(err, &inputError):
 			status = http.StatusBadRequest
+		case browserControlUnavailable(err):
+			status = http.StatusServiceUnavailable
 		}
 		http.Error(w, err.Error(), status)
 		return
+	}
+	if action == "login-status" {
+		var result struct {
+			Status int `json:"status,omitempty"`
+		}
+		if json.Unmarshal(data, &result) != nil || result.Status < 400 || result.Status >= 600 {
+			result.Status = 0
+		} else {
+			diagnostics.Log("warn", "accounts", fmt.Sprintf("Claude login failed: stage=email_verification http=%d", result.Status))
+		}
+		data, _ = json.Marshal(result)
 	}
 	w.Header().Set("Content-Type", "application/json")
 	_, _ = w.Write(data)
@@ -50,29 +70,6 @@ func (s *Server) remoteInput(w http.ResponseWriter, r *http.Request) {
 	// graphical sessions; it does not create another guest listener.
 	var input browserInput
 	if !readJSON(w, r, &input) {
-		return
-	}
-	if s.windowsGuest != nil && input.Target == "desktop" {
-		if input.ID != "desktop" || len(input.Text) > 8192 {
-			http.Error(w, "输入目标或文字无效", 400)
-			return
-		}
-		body, _ := json.Marshal(input)
-		var value map[string]any
-		_ = json.Unmarshal(body, &value)
-		var output map[string]any
-		ctx, cancel := context.WithTimeout(r.Context(), 8*time.Second)
-		defer cancel()
-		request := s.windowsDesktopRequest
-		if input.Mode == "status" {
-			// Caret polls only read the focused control.
-			request = s.windowsDesktopQuick
-		}
-		if err := request(ctx, "ime", value, &output); err != nil {
-			http.Error(w, err.Error(), 502)
-			return
-		}
-		jsonReply(w, output)
 		return
 	}
 	data, err := s.browserAction(r.Context(), "ime", &input)

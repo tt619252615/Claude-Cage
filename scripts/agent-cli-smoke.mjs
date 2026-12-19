@@ -1,7 +1,7 @@
 // Exercise the shipped entry point against a disposable profile, without a VM.
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { mkdtemp, readFile, rm, stat } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { isAbsolute, join } from 'node:path';
 import { setTimeout } from 'node:timers/promises';
@@ -55,7 +55,9 @@ try {
   controllerPID = JSON.parse(await readFile(join(profile, 'profile', 'control.json'), 'utf8')).pid;
   call(['service.start']);
   assert.equal(JSON.parse(await readFile(join(profile, 'profile', 'control.json'), 'utf8')).pid, controllerPID);
-  assert.equal(call(['call', 'settings.get'], undefined, 3).error.code, 'account_locked');
+  const missing = call(['call', 'settings.get'], undefined, 3).error;
+  assert.equal(missing.code, 'account_missing');
+  assert.equal(missing.next_action, 'account.create');
   call(['call', 'account.create', '--input', '-'], { username: 'agent_acceptance', password: 'Ephemeral-Test-Password-123!', confirm_password: 'Ephemeral-Test-Password-123!' });
   const before = call(['call', 'settings.get']).data;
   const patch = { balanced_display: !before.balanced_display };
@@ -72,6 +74,22 @@ try {
   const proxy = call(['call', 'proxy.status']);
   assert.equal(proxy.data.sources.length, 0);
   assert.ok(!JSON.stringify(proxy).includes('proxy_url'));
+  // Simulate a saved route whose revision has not reached config.json (#1576).
+  // proxy.select would replace this chain with just its final node.
+  const dir = join(profile, 'profile', 'proxy');
+  await mkdir(dir, { recursive: true, mode: 0o700 });
+  const nodes = ['relay', 'exit'].map((name, i) => ({
+    name, id: String(i + 1).repeat(24), type: 'http', config: { server: `192.0.2.${i + 1}`, port: 8080 },
+  }));
+  const saved = { version: 1, port: 17896, auth: 'a'.repeat(48), sources: [{ id: 'test', name: 'test', nodes }] };
+  const check = async route => {
+    await writeFile(join(dir, 'sources.json'), JSON.stringify({ ...saved, ...route }), { mode: 0o600 });
+    return call(['doctor']).data.checks.find(item => item.code === 'proxy_unapplied')?.next_action;
+  };
+  assert.equal(await check({}), 'proxy.select');
+  assert.equal(await check({ selected: nodes[1].id, chain: nodes.map(node => node.id) }), 'proxy.restart');
+  assert.equal(await check({ selected: nodes[1].id, chain: ['missing', nodes[1].id] }), 'proxy.select');
+
   const bundle = join(profile, 'diagnostics.zip');
   call(['diagnostics', '--output', bundle]);
   assert.ok((await stat(bundle)).size > 0);
@@ -88,5 +106,6 @@ try {
     }
     assert.ok(retired, 'Controller did not retire; preserve the isolated profile for inspection.');
   }
-  await rm(profile, { recursive: true, force: true });
+  // macOS can return ENOTEMPTY while a retiring controller releases files.
+  await rm(profile, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
 }

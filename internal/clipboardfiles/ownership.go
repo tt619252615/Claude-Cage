@@ -10,7 +10,7 @@ import (
 	"path/filepath"
 	"strings"
 
-	"github.com/sylvinus/agent-vm/internal/host"
+	"github.com/Lee-xeo/Claude-Cage/internal/host"
 )
 
 // CachedSelection records a directory created by a successful receive or copy.
@@ -166,21 +166,6 @@ func (store CacheStore) Read(input io.Reader) (CachedSelection, error) {
 	return store.create(func(directory func() (string, error)) ([]string, error) { return read(input, directory) })
 }
 
-func (store CacheStore) Copy(paths []string) (CachedSelection, error) {
-	return store.create(func(directory func() (string, error)) ([]string, error) { return copyFiles(paths, directory) })
-}
-
-func (store CacheStore) Save(input io.Reader, name string) (CachedSelection, error) {
-	return store.create(func(directory func() (string, error)) ([]string, error) {
-		path, err := save(input, name, directory)
-		return []string{path}, err
-	})
-}
-
-func (store CacheStore) LinkCachedFiles(paths []string) (CachedSelection, error) {
-	return store.create(func(directory func() (string, error)) ([]string, error) { return linkCachedFiles(paths, directory) })
-}
-
 func (store CacheStore) save(record cacheRecord) error {
 	path, err := store.recordPath(record.ID)
 	if err != nil {
@@ -198,7 +183,7 @@ func (store CacheStore) save(record cacheRecord) error {
 	if err := file.Close(); err != nil {
 		return err
 	}
-	return os.Rename(file.Name(), path)
+	return replaceCacheRecord(file.Name(), path)
 }
 
 func (store CacheStore) load(id string) (cacheRecord, error) {

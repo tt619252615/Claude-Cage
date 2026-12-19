@@ -33,6 +33,7 @@ type rootedHandlers struct {
 	readonlyNames []string
 	foldedNames   []string // readonlyNames as FoldName gives them
 	guardRoot     string   // the served directory as Guard is told
+	owner         *Owner   // 客端看到的文件属主；nil 表示未呈现为其他身份
 	rootedSys
 
 	mu    sync.Mutex // protects relay
@@ -71,14 +72,30 @@ func newRootedServerAt(rwc io.ReadWriteCloser, localPath, exportedPath string, r
 		h.foldedNames = append(h.foldedNames, FoldName(n))
 	}
 	handlers := sftp.Handlers{FileGet: h, FilePut: h, FileCmd: h, FileList: h}
-	// Sequential, as OpenSSH's sftp-server: otherwise two writes to the same range, or a write
-	// and the FSTAT or FSETSTAT sent after it, can run in either order.
-	srv := sftp.NewRequestServer(rwc, handlers, sftp.WithStartDirectory(startDirectory(h.rootPath)), sftp.WithRSSequential(),
+	// Serialize writes and handle lifecycle behind a full barrier while allowing
+	// read-only metadata queries and reads to run concurrently across workers.
+	srv := sftp.NewRequestServer(rwc, handlers, sftp.WithStartDirectory(startDirectory(h.rootPath)), sftp.WithRSSequentialWrites(),
 		// Each handle holds a file descriptor of this process, which may be the one running the VM.
 		sftp.WithRSMaxHandles(maxHandles),
 		// sshfs reads up to 64 KiB (max_read), and takes a shorter answer for the end of the file.
 		sftp.WithRSMaxTxPacket(64*1024))
 	return srv, h, nil
+}
+
+// presentAs 记录客端挂载时把文件呈现成的属主（sshfs -o uid=,gid=）。
+func (h *rootedHandlers) presentAs(o Owner) { h.owner = &o }
+
+// unchangedID 是 SFTP 中 UID 或 GID 的 -1：保持不变。
+const unchangedID = ^uint32(0)
+
+// keepsOwner 报告 chown 请求的 UID 与 GID 是否各自等于呈现属主或为 -1。客端只是把文件
+// 交给它本来看到的属主，宿主上的属主无需改变，chown 可以跳过。其他 ID 不在此列，照旧处理。
+func (h *rootedHandlers) keepsOwner(attrs *sftp.FileStat) bool {
+	if h.owner == nil || attrs == nil {
+		return false
+	}
+	return (attrs.UID == h.owner.UID || attrs.UID == unchangedID) &&
+		(attrs.GID == h.owner.GID || attrs.GID == unchangedID)
 }
 
 func (h *rootedHandlers) Close() error {
@@ -190,6 +207,10 @@ func (h *rootedHandlers) openRead(rel string) (*os.File, error) {
 	if !fi.Mode().IsRegular() && !fi.IsDir() {
 		f.Close()
 		return nil, &os.PathError{Op: "open", Path: rel, Err: errDenied}
+	}
+	if err := rejectGuestLinkFile(f, fi); err != nil {
+		f.Close()
+		return nil, err
 	}
 	return f, nil
 }
@@ -370,11 +391,17 @@ func (h *rootedHandlers) Filelist(r *sftp.Request) (sftp.ListerAt, error) {
 			if err != nil {
 				return nil, err
 			}
-			return listerAt{fi}, nil
+			return listerAt{guestFstat(f, fi)}, nil
 		}
 		fi, err := h.root.Stat(rel)
 		if err != nil {
 			return nil, err
+		}
+		if fi, err = h.guestStat(rel, fi); err != nil {
+			return nil, err
+		} else if _, ok := fi.(guestLinkInfo); ok {
+			// A guest-only target cannot be followed by host-side SFTP STAT.
+			return nil, sftp.ErrSSHFxOpUnsupported
 		}
 		return listerAt{fi}, nil
 	}
@@ -391,6 +418,10 @@ func (h *rootedHandlers) Lstat(r *sftp.Request) (sftp.ListerAt, error) {
 	if err != nil {
 		return nil, err
 	}
+	fi, err = h.guestStat(rel, fi)
+	if err != nil {
+		return nil, err
+	}
 	return listerAt{fi}, nil
 }
 
@@ -400,8 +431,23 @@ func (h *rootedHandlers) Readlink(p string) (string, error) {
 	if err != nil {
 		return "", err
 	}
+	if fi, err := h.root.Lstat(rel); err != nil {
+		return "", err
+	} else if fi, err = h.guestStat(rel, fi); err != nil {
+		return "", err
+	} else if link, ok := fi.(guestLinkInfo); ok {
+		return link.target, nil
+	}
 	return h.root.Readlink(rel)
 }
+
+type guestLinkInfo struct {
+	os.FileInfo
+	target string
+}
+
+func (fi guestLinkInfo) Mode() os.FileMode { return os.ModeSymlink | 0o777 }
+func (fi guestLinkInfo) Size() int64       { return int64(len(fi.target)) }
 
 // RealPath implements sftp.RealPathFileLister.
 // It does not resolve symlinks, and does not access the file system.
@@ -433,6 +479,12 @@ func (d *dirLister) ListAt(ls []os.FileInfo, offset int64) (int, error) {
 	}
 	for len(d.buf) < len(ls) && !d.eof {
 		fis, err := d.f.Readdir(len(ls) - len(d.buf))
+		// Cloud grants expose host files, just like cloudHandlers.Lstat.
+		if !d.cloud {
+			if err := presentGuestEntries(d.f, fis); err != nil {
+				return 0, err
+			}
+		}
 		d.buf = append(d.buf, fis...)
 		if errors.Is(err, io.EOF) {
 			d.eof = true

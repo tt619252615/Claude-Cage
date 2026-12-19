@@ -30,7 +30,8 @@ func claudeAuthorizationURL(raw string) bool {
 
 func (s *Server) terminalLoginLink(w http.ResponseWriter, r *http.Request) {
 	var input struct {
-		URL string `json:"url"`
+		URL  string `json:"url"`
+		Open bool   `json:"open,omitempty"`
 	}
 	if !readJSON(w, r, &input) {
 		return
@@ -58,14 +59,47 @@ func (s *Server) terminalLoginLink(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	if !s.op.TryLock() {
+		requestError(w, errTerminalBusy)
+		return
+	}
+	defer s.op.Unlock()
+	a, err := s.accountForRoute(terminal.accountID())
+	if err != nil {
+		requestError(w, err)
+		return
+	}
+	if a.ID != "" && !a.hasBrowser() && s.accountDesktopsSupported() {
+		a, err = s.prepareAccountBrowser(a.ID, a.guestID())
+		if err != nil {
+			requestError(w, err)
+			return
+		}
+	}
 	login := terminal.id
 	if terminal.loginGuestID != "" {
-		// Match the official CLI helper's private browser and cleanup key.
+		// Match the official CLI helper's browser and cleanup key.
 		login = terminal.loginGuestID
 	}
-	ctx, cancel := context.WithTimeout(r.Context(), 15*time.Second)
+	if a.BrowserProfile {
+		if err := s.openAccountBrowserPage(r.Context(), a, input.URL); err != nil {
+			requestError(w, err)
+			return
+		}
+		terminal.mu.Lock()
+		terminal.loginRequested = time.Now()
+		terminal.mu.Unlock()
+		w.Header().Set("Cache-Control", "no-store")
+		jsonReply(w, map[string]string{"desktop_instance_id": a.BrowserInstanceID, "account_id": a.ID})
+		return
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), 25*time.Second)
 	defer cancel()
-	payload, _ := json.Marshal(map[string]string{"login": login, "url": input.URL})
+	open := map[string]any{"login": login, "url": input.URL, "private": false}
+	if a.Source != "" {
+		open["account"] = a.ID
+	}
+	payload, _ := json.Marshal(open)
 	data, err := s.guestAPI(ctx, token, "POST", "/login-open", payload)
 	if terminal.loginGuestID == "" {
 		terminal.loginLinkCleanup.Do(func() {
@@ -92,6 +126,9 @@ func (s *Server) terminalLoginLink(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "Cage 浏览器未能打开授权页，请检查浏览器连接并重试", 502)
 		return
 	}
+	terminal.mu.Lock()
+	terminal.loginRequested = time.Now()
+	terminal.mu.Unlock()
 	w.Header().Set("Cache-Control", "no-store")
-	jsonReply(w, tab)
+	jsonReply(w, map[string]any{"id": tab.ID, "incognito": false})
 }

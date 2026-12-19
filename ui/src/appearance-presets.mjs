@@ -22,6 +22,7 @@ const dark = (accent, surface, ink, colors = {}, terminal = {}) => ({
 });
 
 export const themeCatalog = [
+  ...(globalThis.cageThor?.presets || []),
   {
     id: "codex",
     name: "Codex",

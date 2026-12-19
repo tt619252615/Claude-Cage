@@ -13,7 +13,8 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/sylvinus/agent-vm/internal/diagnostics"
+	"github.com/Lee-xeo/Claude-Cage/internal/desktopclient"
+	"github.com/Lee-xeo/Claude-Cage/internal/diagnostics"
 )
 
 func TestDiagnosticRoutesAuthenticateRedactAndExportWhenLocked(t *testing.T) {
@@ -70,7 +71,7 @@ func TestOfflineExportPreservesDestinationOnErrorAndNoArchiveSymlink(t *testing.
 	if err := diagnostics.New(profile).Record("error", "native", "password=offline-secret startup failed"); err != nil {
 		t.Fatal(err)
 	}
-	if err := ExportDiagnostics(path, output); err != nil {
+	if err := desktopclient.ExportDiagnostics(path, output); err != nil {
 		t.Fatal(err)
 	}
 	archive, err := zip.OpenReader(output)
@@ -79,13 +80,13 @@ func TestOfflineExportPreservesDestinationOnErrorAndNoArchiveSymlink(t *testing.
 	}
 	archive.Close()
 	original, _ := os.ReadFile(output)
-	if err := ExportDiagnostics(path, "relative.zip"); err == nil {
+	if err := desktopclient.ExportDiagnostics(path, "relative.zip"); err == nil {
 		t.Fatal("relative destination accepted")
 	}
 	if err := os.Mkdir(filepath.Join(profile, "control.json"), 0700); err != nil {
 		t.Fatal(err)
 	}
-	if err := ExportDiagnostics(path, output); err != nil {
+	if err := desktopclient.ExportDiagnostics(path, output); err != nil {
 		t.Fatal("corrupt controller record blocked offline recovery", err)
 	}
 	original, _ = os.ReadFile(output)
@@ -95,7 +96,7 @@ func TestOfflineExportPreservesDestinationOnErrorAndNoArchiveSymlink(t *testing.
 	if err := os.WriteFile(filepath.Join(profile, "logs"), []byte("not a directory"), 0600); err != nil {
 		t.Fatal(err)
 	}
-	if err := ExportDiagnostics(path, output); err == nil {
+	if err := desktopclient.ExportDiagnostics(path, output); err == nil {
 		t.Fatal("invalid log storage accepted")
 	}
 	got, _ := os.ReadFile(output)
@@ -144,9 +145,9 @@ func TestTaskPanicRecordsFailureBeforeProcessExit(t *testing.T) {
 
 func TestDiagnosticExportBusyAndManifest(t *testing.T) {
 	s := testServer(t)
-	s.diagnosticMu.Lock()
+	s.clientState.DiagnosticMu.Lock()
 	w := request(s, "GET", "/api/diagnostics/export", "", "", true)
-	s.diagnosticMu.Unlock()
+	s.clientState.DiagnosticMu.Unlock()
 	if w.Code != 409 {
 		t.Fatal("parallel bundle generation allowed")
 	}

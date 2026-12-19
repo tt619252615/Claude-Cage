@@ -14,8 +14,8 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/sylvinus/agent-vm/internal/diagnostics"
-	"github.com/sylvinus/agent-vm/internal/host"
+	"github.com/Lee-xeo/Claude-Cage/internal/diagnostics"
+	"github.com/Lee-xeo/Claude-Cage/internal/host"
 	"golang.org/x/sys/unix"
 )
 
@@ -46,6 +46,27 @@ func identifyLinuxCore(pid int) (linuxCoreRecord, error) {
 		return record, err
 	}
 	return linuxCoreRecord{PID: pid, Executable: executable, Started: started, BootID: strings.TrimSpace(string(bootID))}, nil
+}
+
+// cmd.Start can return while /proc/PID/exe still names the parent's image, so
+// a record taken at once could pin the wrong executable and later refuse to
+// stop the core. Wait briefly until the new image is visible.
+func identifyStartedLinuxCore(pid int, core string) (linuxCoreRecord, error) {
+	want, err := filepath.EvalSymlinks(core)
+	if err != nil {
+		return linuxCoreRecord{}, err
+	}
+	deadline := time.Now().Add(2 * time.Second)
+	for {
+		record, err := identifyLinuxCore(pid)
+		if err != nil || record.Executable == want {
+			return record, err
+		}
+		if time.Now().After(deadline) {
+			return record, errors.New("代理进程未能按预期程序启动")
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
 }
 
 func linuxProcessStart(pid int) (uint64, error) {
@@ -79,9 +100,6 @@ func stopLinuxProcess(record linuxCoreRecord, core string) error {
 	if err != nil {
 		return err
 	}
-	if resolved != record.Executable {
-		return errors.New("Cage 代理进程不属于当前安装目录")
-	}
 	fd, err := unix.PidfdOpen(record.PID, 0)
 	if errors.Is(err, unix.ESRCH) {
 		return nil
@@ -110,6 +128,9 @@ func stopLinuxProcess(record linuxCoreRecord, core string) error {
 		// The recorded process has exited and this PID now belongs to someone
 		// else. Discard the stale record without signaling the new owner.
 		return nil
+	}
+	if resolved != record.Executable {
+		return errCoreFromOtherInstall
 	}
 	for _, signal := range []unix.Signal{unix.SIGTERM, unix.SIGKILL} {
 		if err := unix.PidfdSendSignal(fd, signal, nil, 0); errors.Is(err, unix.ESRCH) {
@@ -159,13 +180,12 @@ func stopLinuxCore(profile string) error {
 }
 
 func startLinuxCore(ctx context.Context, profile string, s Store) error {
-	name, err := PhysicalInterface(ctx)
+	name, err := EgressInterface(ctx, profile)
 	if err != nil {
 		return err
 	}
 	path := filepath.Join(Dir(profile), "config.yaml")
-	bound, _ := BoundInterface(path)
-	if bound == name && Running(ctx, profile, s) {
+	if BindingMatches(path, name) && Running(ctx, profile, s) {
 		return nil
 	}
 	if err := Validate(ctx, profile, s); err != nil {
@@ -198,7 +218,7 @@ func startLinuxCore(ctx context.Context, profile string, s Store) error {
 		return err
 	}
 	_ = os.Remove(Socket(profile))
-	log := diagnostics.New(profile).Stream("proxy", "warn")
+	log := CoreLogStream(diagnostics.New(profile), profile, "warn")
 
 	cmd := exec.Command(core, "-d", Dir(profile), "-f", path)
 	cmd.Env, cmd.Stdout, cmd.Stderr = coreEnvironment(Dir(profile)), log, log
@@ -207,7 +227,7 @@ func startLinuxCore(ctx context.Context, profile string, s Store) error {
 		_ = log.Close()
 		return err
 	}
-	record, err := identifyLinuxCore(cmd.Process.Pid)
+	record, err := identifyStartedLinuxCore(cmd.Process.Pid, core)
 	if err == nil {
 		var data []byte
 		data, err = json.Marshal(record)
@@ -229,29 +249,18 @@ func startLinuxCore(ctx context.Context, profile string, s Store) error {
 		}
 		close(exited)
 	}()
-	ticker := time.NewTicker(100 * time.Millisecond)
-	defer ticker.Stop()
-	timeout := time.NewTimer(15 * time.Second)
-	defer timeout.Stop()
-	for {
-		select {
-		case <-ctx.Done():
-			_ = stopLinuxCore(profile)
-			return ctx.Err()
-		case <-exited:
-			_ = stopLinuxCore(profile)
-			return errors.New("代理核心启动失败，请查看私有代理日志")
-		case <-timeout.C:
-			_ = stopLinuxCore(profile)
-			return errors.New("代理核心启动超时，请查看私有代理日志")
-		case <-ticker.C:
-			if Running(ctx, profile, s) {
-				if err := host.ProtectFile(Socket(profile)); err != nil {
-					_ = stopLinuxCore(profile)
-					return err
-				}
-				return nil
-			}
+	if err := waitForCoreReady(ctx, exited, coreReadyTimeout, func() error {
+		if Running(ctx, profile, s) {
+			return nil
 		}
+		return errCoreNotReady
+	}); err != nil {
+		_ = stopLinuxCore(profile)
+		return err
 	}
+	if err := host.ProtectFile(Socket(profile)); err != nil {
+		_ = stopLinuxCore(profile)
+		return err
+	}
+	return nil
 }

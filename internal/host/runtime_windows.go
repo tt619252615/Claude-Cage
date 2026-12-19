@@ -11,6 +11,7 @@ import (
 	"unsafe"
 
 	"golang.org/x/sys/windows"
+	"golang.org/x/sys/windows/registry"
 )
 
 // HideCommandWindow prevents a background console child from opening a terminal.
@@ -31,12 +32,25 @@ func ConfigureWindowsRuntime() error {
 		os.Unsetenv(name)
 	}
 	version := windows.RtlGetVersion()
-	if runtime.GOARCH != "amd64" || version.MajorVersion < 10 || version.BuildNumber < 19045 {
-		return fmt.Errorf("Cage 需要 64 位 Windows 10 22H2（19045）或 Windows 11")
+	var minimumBuild uint32
+	var expectedMachine uint16
+	switch runtime.GOARCH {
+	case "amd64":
+		minimumBuild, expectedMachine = 19045, 0x8664
+	case "arm64":
+		minimumBuild, expectedMachine = 26100, 0xAA64
+	default:
+		return fmt.Errorf("Cage 需要原生 x64 或 ARM64 Windows")
+	}
+	if version.MajorVersion < 10 || version.BuildNumber < minimumBuild {
+		return fmt.Errorf("Cage Windows %s 版本需要 Windows 内部版本 %d 或更高版本", runtime.GOARCH, minimumBuild)
 	}
 	var processMachine, nativeMachine uint16
-	if err := windows.IsWow64Process2(windows.CurrentProcess(), &processMachine, &nativeMachine); err != nil || nativeMachine != 0x8664 {
-		return fmt.Errorf("Cage Windows 版本需要 Intel 或 AMD 的 x64 处理器，暂不支持 Windows on ARM")
+	if err := windows.IsWow64Process2(windows.CurrentProcess(), &processMachine, &nativeMachine); err != nil || nativeMachine != expectedMachine {
+		return fmt.Errorf("Cage Windows %s 版本需要相同架构的原生 Windows", runtime.GOARCH)
+	}
+	if err := os.Setenv("PATHEXT", normalizePathExt(os.Getenv("PATHEXT"))); err != nil {
+		return err
 	}
 	exe, err := os.Executable()
 	if err != nil {
@@ -44,7 +58,7 @@ func ConfigureWindowsRuntime() error {
 	}
 	base := filepath.Join(filepath.Dir(exe), "runtime")
 	paths := []string{}
-	for _, item := range []struct{ dir, exe string }{{"qemu", "qemu-system-x86_64.exe"}, {"openssh", "ssh.exe"}} {
+	for _, item := range []struct{ dir, exe string }{{"qemu", WindowsQEMUExecutable()}, {"openssh", "ssh.exe"}} {
 		dir := filepath.Join(base, item.dir)
 		if st, err := os.Stat(filepath.Join(dir, item.exe)); err == nil && st.Mode().IsRegular() {
 			paths = append(paths, dir)
@@ -64,17 +78,37 @@ func ConfigureWindowsRuntime() error {
 	return nil
 }
 
-// This capability query does not require elevation and performs no changes.
+// WindowsQEMUExecutable is the bundled system emulator for the native host.
+func WindowsQEMUExecutable() string {
+	if runtime.GOARCH == "arm64" {
+		return "qemu-system-aarch64.exe"
+	}
+	return "qemu-system-x86_64.exe"
+}
+
+// These queries do not require elevation and perform no changes.
 // The desktop installer can offer the Windows Features screen separately.
 func windowsHypervisorReady() error {
 	proc := windows.NewLazySystemDLL("WinHvPlatform.dll").NewProc("WHvGetCapability")
 	if err := proc.Find(); err != nil {
-		return fmt.Errorf("请启用 Windows Hypervisor Platform（Windows 虚拟机监控程序平台）并重启后再启动环境")
+		return hypervisorPreflight(whpCapability{}, currentBootOptions)
 	}
 	var present, written uint32
 	result, _, _ := proc.Call(0, uintptr(unsafe.Pointer(&present)), unsafe.Sizeof(present), uintptr(unsafe.Pointer(&written)))
-	if result != 0 || written != 4 || present == 0 {
-		return fmt.Errorf("Windows 虚拟化尚未就绪：请在固件中启用 CPU 虚拟化，启用 Windows Hypervisor Platform 并重启")
-	}
-	return nil
+	return hypervisorPreflight(whpCapability{found: true, result: result, written: written, present: present}, currentBootOptions)
 }
+
+// currentBootOptions is what the loader recorded for the running boot,
+// readable by a standard user, unlike the boot configuration store.
+func currentBootOptions() (string, error) {
+	key, err := registry.OpenKey(registry.LOCAL_MACHINE, `SYSTEM\CurrentControlSet\Control`, registry.QUERY_VALUE)
+	if err != nil {
+		return "", err
+	}
+	defer key.Close()
+	options, _, err := key.GetStringValue("SystemStartOptions")
+	return options, err
+}
+
+// SystemTool leaves paths unchanged. Windows never uses Unix system profiles.
+func SystemTool(primary string) string { return primary }

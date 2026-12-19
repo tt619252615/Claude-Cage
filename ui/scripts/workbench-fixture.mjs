@@ -25,9 +25,9 @@ export async function createWorkbench({
   );
   const browser = await engines[process.env.CAGE_TEST_BROWSER || "chromium"].launch({ headless: true, executablePath: process.env.CAGE_TEST_BROWSER_PATH, ...launchOptions });
   const context = await browser.newContext({ viewport, recordVideo, deviceScaleFactor });
-  const page = await context.newPage();
   const errors = [];
-  page.on("pageerror", (error) => errors.push(error.message));
+  context.on("page", (created) => created.on("pageerror", (error) => errors.push(error.message)));
+  const page = await context.newPage();
   const state = {
     appearance: structuredClone(defaultAppearance),
     codexAppearance: {
@@ -83,9 +83,9 @@ export async function createWorkbench({
     active: "",
     sequence: 0,
   };
-  await page.exposeFunction("chooseTestFolder", () => state.chosenFolder);
-  await page.exposeFunction("requestNativeForTest", async (body) => nativeRequest ? nativeRequest(body) : null);
-  await page.addInitScript(() => {
+  await context.exposeFunction("chooseTestFolder", () => state.chosenFolder);
+  await context.exposeFunction("requestNativeForTest", async (body) => nativeRequest ? nativeRequest(body) : null);
+  await context.addInitScript(() => {
     window.webkit = {
       messageHandlers: {
         cage: {
@@ -99,7 +99,7 @@ export async function createWorkbench({
       },
     };
   });
-  if (mockWebSockets) await page.routeWebSocket("**/api/**", (socket) => {
+  if (mockWebSockets) await context.routeWebSocket("**/api/**", (socket) => {
     if (socket.url().includes("/terminals/")) {
       state.terminalConnections++;
       socket.send(
@@ -109,7 +109,7 @@ export async function createWorkbench({
       );
     } else socket.close();
   });
-  await page.route("**/api/**", async (route) => {
+  await context.route("**/api/**", async (route) => {
     const request = route.request();
     const path = new URL(request.url()).pathname.replace("/api", "");
     const body = request.headers()["content-type"]?.includes("application/json") ? request.postDataJSON() : undefined;
@@ -135,10 +135,10 @@ export async function createWorkbench({
         state.account.unlocked = true;
         state.account.require_authentication = false;
       } else if (action === "profile") {
-        if (state.failAccountSave) return route.fulfill({ status: 400, body: "资料未能保存，请重试" });
+        if (state.failAccountSave) return route.fulfill({ status: 400, contentType: "text/plain; charset=utf-8", body: "资料未能保存，请重试" });
         Object.assign(state.account, { username: body.username.trim(), avatar: body.avatar });
       } else if (action === "password") {
-        if (body.old_password !== state.accountPassword) return route.fulfill({ status: 400, body: "密码不正确" });
+        if (body.old_password !== state.accountPassword) return route.fulfill({ status: 400, contentType: "text/plain; charset=utf-8", body: "密码不正确" });
         if (body.password?.length < 8 || body.password !== body.confirm_password) return route.fulfill({ status: 400, body: "新密码无效" });
         state.accountPassword = body.password;
       } else if (action === "lock") { state.account.unlocked = false; state.account.require_authentication = true; }
@@ -175,6 +175,7 @@ export async function createWorkbench({
         if (state.failAppearance)
           return route.fulfill({
             status: 500,
+            contentType: "text/plain; charset=utf-8",
             body: "外观设置未能保存，请重试",
           });
         state.appearance = structuredClone(body);
@@ -294,7 +295,7 @@ export async function createWorkbench({
       state.split = body.left ? { left: body.left, right: body.right, fraction: 0.5 } : null;
       result = { split: state.split };
     }
-    else if (path === "/browser/events")
+    else if (["/browser/events", "/notifications/events", "/client/approvals/events", "/host-tools/approvals/events"].includes(path))
       return route.fulfill({
         contentType: "text/event-stream",
         body: ": fixture\n\n",
@@ -312,6 +313,22 @@ export async function createWorkbench({
       tab.url = "cage://settings#" + (body?.mode || "general"); state.active = tab.id; result = tab;
     }
     else if (path === "/browser/extensions") result = { items: [] };
+    else if (path === "/browser/history") {
+      state.history ||= [];
+      const mode = body?.mode || "list";
+      if (mode === "delete") {
+        state.history = state.history.filter(item => item.url !== body.url);
+        result = { ok: true };
+      } else if (mode === "clear") {
+        state.history = [];
+        result = { ok: true };
+      } else {
+        const needle = String(body?.query || "").trim().toLowerCase();
+        const items = state.history.filter(item => !needle || `${item.title || ""} ${item.url || ""}`.toLowerCase().includes(needle));
+        result = { items: items.slice(0, body?.limit || 100) };
+      }
+    }
+    else if (path === "/host-tools") result = { plugins: [], catalog: [] };
     else if (path === "/vnc-credentials") result = { password: "fixture-only" };
     else if (path === "/terminals" && request.method() === "GET")
       result = state.terminals;
@@ -384,7 +401,7 @@ export async function createWorkbench({
   });
   if (beforeNavigate) await beforeNavigate(page, state);
   await page.goto(url || process.env.CAGE_UI_URL || "http://127.0.0.1:5198");
-  if (waitForReady && !startupFailure && !state.status.vm_running && clientContext.mode !== "none") await page.getByRole("heading", { name: state.initialization.required ? state.initialization.started ? "安装并检查客机环境" : "为 Cage 准备独立环境" : "先启动 Cage 环境" }).waitFor();
+  if (waitForReady && !startupFailure && !state.status.vm_running && clientContext.mode !== "none") await page.getByRole("heading", { name: state.initialization.required ? state.initialization.started ? "安装并检查客机环境" : "为 Cage 准备独立环境" : /^(先启动 Cage 环境|Claude Cage)$/ }).waitFor();
   return { browser, context, page, state, errors };
 }
 

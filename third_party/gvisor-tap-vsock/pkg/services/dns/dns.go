@@ -39,21 +39,47 @@ func (h *dnsHandler) handle(w dns.ResponseWriter, r *dns.Msg, responseMessageSiz
 	m.RecursionAvailable = true
 	if h.exchange != nil {
 		answer, err := h.exchange(context.Background(), r)
-		if err != nil {
+		if err != nil || answer == nil {
+			if err != nil {
+				log.WithError(err).Warn("DNS exchange failed")
+			}
 			m.SetRcode(r, dns.RcodeServerFailure)
+			m.RecursionAvailable = true
 		} else {
 			m = answer
 		}
 	} else {
 		h.addAnswers(m)
 	}
-	edns0 := r.IsEdns0()
-	if edns0 != nil {
-		responseMessageSize = int(edns0.UDPSize())
-	}
-	m.Truncate(responseMessageSize)
+	FitReply(r, m, responseMessageSize == dns.MinMsgSize)
 	if err := w.WriteMsg(m); err != nil {
 		log.Error(err)
+	}
+}
+
+// FitReply fits a decoded upstream reply to the original client's
+// receive buffer. Unpacking a compressed CNAME chain loses its wire encoding.
+// If it still cannot fit after compression, request TCP without exposing
+// a partial RRset to a client that consumes records despite the TC bit.
+func FitReply(request, reply *dns.Msg, udp bool) {
+	reply.Compress = true
+	if !udp {
+		return
+	}
+	// RFC 6891: a smaller or absent EDNS payload size means 512 bytes.
+	size := dns.MinMsgSize
+	if opt := request.IsEdns0(); opt != nil {
+		size = max(size, int(opt.UDPSize()))
+	}
+	if reply.Len() <= size {
+		return
+	}
+	opt := reply.IsEdns0()
+	reply.Truncated = true
+	reply.Answer, reply.Ns, reply.Extra = nil, nil, nil
+	if opt != nil {
+		opt.Option = nil
+		reply.Extra = []dns.RR{opt}
 	}
 }
 

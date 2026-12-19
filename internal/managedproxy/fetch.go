@@ -14,13 +14,20 @@ import (
 	"strings"
 	"time"
 
+	"github.com/Lee-xeo/Claude-Cage/internal/hostproxy"
 	"github.com/miekg/dns"
-	"github.com/sylvinus/agent-vm/internal/hostproxy"
 )
 
 // BootstrapClient serves only explicitly host-routed subscription requests.
-func BootstrapClient() *http.Client {
-	return &http.Client{Transport: subscriptionHostTransport{hostproxy.NewTransport(), BootstrapDNSURLs()}, Timeout: 30 * time.Second, CheckRedirect: func(r *http.Request, via []*http.Request) error {
+func BootstrapClient() *http.Client { return BootstrapClientWith(BootstrapDNSURLs()) }
+
+// BootstrapClientWith downloads over the host network, resolving names with
+// the given numeric DoH endpoints.
+func BootstrapClientWith(servers []string) *http.Client {
+	if len(servers) == 0 {
+		servers = BootstrapDNSURLs()
+	}
+	return &http.Client{Transport: subscriptionHostTransport{hostproxy.NewTransport(), servers}, Timeout: 30 * time.Second, CheckRedirect: func(r *http.Request, via []*http.Request) error {
 		if len(via) >= 3 || r.URL.Scheme != "https" || r.URL.User != nil {
 			return errors.New("订阅重定向被拒绝")
 		}
@@ -104,8 +111,16 @@ func publicIP(ip netip.Addr) bool {
 
 // BootstrapDNSURLs is shared by host downloads and the core's node resolver.
 // Numeric HTTPS endpoints need neither the host resolver nor a working proxy.
+// Callers query the list together and keep the first usable answer, so one
+// discarded address does not block the others. The first three still answer
+// on networks that discard 1.1.1.1 and, on some of those networks, 223.5.5.5.
 func BootstrapDNSURLs() []string {
-	return []string{"https://1.1.1.1/dns-query", "https://223.5.5.5/dns-query"}
+	return []string{
+		"https://223.5.5.5/dns-query",
+		"https://223.6.6.6/dns-query",
+		"https://1.12.12.12/dns-query",
+		"https://1.1.1.1/dns-query",
+	}
 }
 
 func resolveInfrastructureWith(ctx context.Context, host string, client *http.Client, servers []string) (netip.Addr, error) {
@@ -140,6 +155,10 @@ func resolveInfrastructureWith(ctx context.Context, host string, client *http.Cl
 			}
 		}
 	}
+	// All failed replies may win the select even when cancellation is ready.
+	if err := ctx.Err(); err != nil {
+		return netip.Addr{}, err
+	}
 	return netip.Addr{}, errors.New("代理基础设施 DNS 均不可用或未返回公网 IPv4；请检查主机网络后重试，未使用系统 DNS 回退")
 }
 
@@ -171,6 +190,11 @@ func queryInfrastructureDNS(ctx context.Context, client *http.Client, server str
 	}
 	return netip.Addr{}, errors.New("代理基础设施域名没有可用公网 IPv4")
 }
+
+// subscriptionUserAgent matches the bundled Mihomo core version without
+// exposing any product-specific identifier to subscription providers.
+const subscriptionUserAgent = "clash.meta/v1.19.35"
+
 func Fetch(ctx context.Context, client *http.Client, rawURL string) ([]byte, string, error) {
 	u, err := url.Parse(rawURL)
 	if err != nil || u.Scheme != "https" || u.Hostname() == "" || u.User != nil || u.Fragment != "" {
@@ -180,7 +204,7 @@ func Fetch(ctx context.Context, client *http.Client, rawURL string) ([]byte, str
 	if err != nil {
 		return nil, "", errors.New("订阅网址无效")
 	}
-	req.Header.Set("User-Agent", "clash.meta/Cage")
+	req.Header.Set("User-Agent", subscriptionUserAgent)
 	res, err := client.Do(req)
 	if err != nil {
 		return nil, "", errors.New("订阅下载失败，请检查下载路径和服务地址")

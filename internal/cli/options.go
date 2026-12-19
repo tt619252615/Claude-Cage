@@ -14,7 +14,7 @@ type VMOpts struct {
 	Reset              bool
 	ReadOnly           bool
 	Scratch            bool
-	UnsafeWritableGit  bool
+	Repair             bool // --repair: restart a running VM to remount a lost share
 	UnsafeNoPrompts    bool
 	RM                 bool // --rm: delete the VM after the command
 }
@@ -45,11 +45,11 @@ func (o *VMOpts) take(args []string) (int, error) {
 	case "--readonly":
 		o.ReadOnly = true
 		return 1, nil
+	case "--repair":
+		o.Repair = true
+		return 1, nil
 	case "--scratch":
 		o.Scratch = true
-		return 1, nil
-	case "--unsafe-writable-git", "--unsafe-writable-git=1":
-		o.UnsafeWritableGit = true
 		return 1, nil
 	case "--unsafe-disable-security-prompts":
 		o.UnsafeNoPrompts = true
@@ -108,6 +108,39 @@ func (o *VMOpts) takeAll(args []string) (taken, rest []string, err error) {
 		taken = append(taken, args[:n]...)
 		args = args[n:]
 	}
+}
+
+// StartArgs validates the options of Cage's persistent start. Only --reset
+// and --repair are accepted: every Cage start applies the app's CPU and
+// memory allocation, so a value given here would be silently replaced.
+//
+// --repair is always applied. start, login and vm-start asked for a usable
+// environment. A project share that dropped while the VM is still running
+// cannot be mounted again without stopping it, and an unmounted share hides
+// host files and keeps the outside network closed. Restarting is that start,
+// not a surprise during cage run. cage run does not come through here, so a
+// read-only command still asks or fails instead of restarting.
+func StartArgs(args []string) ([]string, error) {
+	reset := false
+	for _, arg := range args {
+		name, _, _ := strings.Cut(arg, "=")
+		switch {
+		case arg == "--reset":
+			reset = true
+		case arg == "--repair":
+			// Accepted so `cage start --repair` is not an unknown flag.
+			// The restart is applied either way; see above.
+		case name == "--cpus" || name == "--memory" || name == "--ram":
+			return nil, fmt.Errorf("%s is not supported: Cage sets CPUs and memory from the resource settings in the Cage app", name)
+		default:
+			return nil, fmt.Errorf("unsupported start argument: %s", arg)
+		}
+	}
+	result := []string{"--repair"}
+	if reset {
+		result = append([]string{"--reset"}, result...)
+	}
+	return append(result, "run", "true"), nil
 }
 
 // split reads agent-vm's options before a command's own words: from the

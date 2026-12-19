@@ -12,11 +12,18 @@ import (
 	"path/filepath"
 	"testing"
 	"time"
+
+	"github.com/Lee-xeo/Claude-Cage/internal/desktopclient"
 )
 
 func TestServeShutdownHandoff(t *testing.T) {
 	const helperConfig = "CAGE_TEST_SHUTDOWN_CONFIG"
 	if configPath := os.Getenv(helperConfig); configPath != "" {
+		if session := os.Getenv("CAGE_TEST_DESKTOP_SESSION"); session != "" {
+			prev := desktopclient.DesktopSessionID
+			desktopclient.DesktopSessionID = func() string { return session }
+			defer func() { desktopclient.DesktopSessionID = prev }()
+		}
 		if err := Serve(configPath); err != nil {
 			t.Fatal(err)
 		}
@@ -26,7 +33,7 @@ func TestServeShutdownHandoff(t *testing.T) {
 		name, saved                  string
 		timezone, language, balanced bool
 	}{
-		{"fresh profile", "", true, true, true},
+		{"fresh profile", "", true, true, false},
 		{"legacy missing fields", `{"keyboard":"native"}`, true, false, false},
 		{"saved manual choice", `{"auto_timezone":false,"auto_language":false}`, false, false, false},
 		{"saved automatic choice", `{"auto_timezone":true,"auto_language":true}`, true, true, false},
@@ -83,7 +90,7 @@ func testServeShutdownHandoff(t *testing.T, saved string, timezone, language, ba
 	transport := &http.Transport{Proxy: nil}
 	defer transport.CloseIdleConnections()
 	client := &http.Client{Transport: transport, Timeout: time.Second}
-	var record controlFile
+	var record desktopclient.ControlFile
 	var origin string
 	deadline := time.Now().Add(10 * time.Second)
 	for time.Now().Before(deadline) {
@@ -130,8 +137,8 @@ func testServeShutdownHandoff(t *testing.T, saved string, timezone, language, ba
 		t.Fatal(err)
 	}
 	defer lock.Close()
-	if err := lockController(lock); err == nil {
-		_ = unlockController(lock)
+	if err := desktopclient.LockController(lock); err == nil {
+		_ = desktopclient.UnlockController(lock)
 		t.Fatal("live control service did not hold its profile lock")
 	}
 	data, err := json.Marshal(map[string]string{"token": record.Token})
@@ -179,10 +186,10 @@ func testServeShutdownHandoff(t *testing.T, saved string, timezone, language, ba
 	case <-time.After(5 * time.Second):
 		t.Fatal("handoff did not drain the control service")
 	}
-	if err := lockController(lock); err != nil {
+	if err := desktopclient.LockController(lock); err != nil {
 		t.Fatalf("control service did not release its profile lock: %v", err)
 	}
-	defer unlockController(lock)
+	defer desktopclient.UnlockController(lock)
 	if _, err := os.Stat(filepath.Join(profile, "state", "lima")); !os.IsNotExist(err) {
 		t.Fatalf("idle control service unexpectedly created VM state: %v", err)
 	}

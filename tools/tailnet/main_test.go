@@ -359,3 +359,61 @@ func waitDERP(t *testing.T, ctx context.Context, s *tsnet.Server) {
 		}
 	}
 }
+
+func TestResolveDeviceNameNeutralizesAndTracksRenameOnce(t *testing.T) {
+	want := deviceName()
+	freshDir := t.TempDir()
+	fresh, err := newNode(freshDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, err := fresh.resolveDeviceName(freshDir); err != nil || got != want || fresh.config.Names[""].RenamedFrom != "" {
+		t.Fatalf("new identity = (%q, %v, renamed=%q), want (%q, nil, \"\")", got, err, fresh.config.Names[""].RenamedFrom, want)
+	}
+
+	legacyDir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(legacyDir, "tailscaled.state"), []byte("{}"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	legacy, err := newNode(legacyDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := legacy.resolveDeviceName(legacyDir)
+	if err != nil || got != want {
+		t.Fatalf("legacy identity = (%q, %v), want %q", got, err, want)
+	}
+	if wantFormer := formerDeviceName(); wantFormer != want && legacy.config.Names[""].RenamedFrom != wantFormer {
+		t.Fatalf("legacy RenamedFrom = %q, want %q", legacy.config.Names[""].RenamedFrom, wantFormer)
+	}
+	// Acknowledging clears the one-time notice; a later resolve does not re-trigger it.
+	if _, err := legacy.run(context.Background(), request{Action: "acknowledge-rename"}); err != nil {
+		t.Fatal(err)
+	}
+	if legacy.config.Names[""].RenamedFrom != "" {
+		t.Fatalf("RenamedFrom not cleared: %q", legacy.config.Names[""].RenamedFrom)
+	}
+	if got, err := legacy.resolveDeviceName(legacyDir); err != nil || got != want || legacy.config.Names[""].RenamedFrom != "" {
+		t.Fatalf("repeat resolve = (%q, %v, renamed=%q)", got, err, legacy.config.Names[""].RenamedFrom)
+	}
+}
+
+func TestCustomControlServerDisablesLogUpload(t *testing.T) {
+	envknob.SetenvForTest(t, "TS_NO_LOGS_NO_SUPPORT", "")
+	saved := userNoLogs
+	t.Cleanup(func() { userNoLogs = saved })
+	userNoLogs = ""
+	configureLogUpload("https://headscale.example.com")
+	if !envknob.NoLogsNoSupport() {
+		t.Fatal("a self-hosted control server must not upload logs to Tailscale")
+	}
+	configureLogUpload("")
+	if envknob.NoLogsNoSupport() {
+		t.Fatal("the official service keeps its default log behavior")
+	}
+	userNoLogs = "true"
+	configureLogUpload("")
+	if !envknob.NoLogsNoSupport() {
+		t.Fatal("the user's own TS_NO_LOGS_NO_SUPPORT must be kept")
+	}
+}

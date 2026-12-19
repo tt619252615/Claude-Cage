@@ -20,7 +20,7 @@ const checks = [];
 try {
   await page.getByRole("button", { name: "下载更新", exact: true }).waitFor();
   const button = page.getByRole("button", { name: "下载更新", exact: true });
-  assert.match(await button.getAttribute("title"), /点击后将自动停止环境、安装并重启/);
+  assert.match(await button.getAttribute("title"), /先下载并验证.*保存工作.*手动停止环境/);
   const bounds = await button.boundingBox();
   assert.ok(bounds.x < 248 && bounds.y > 700, "update action is not in the bottom-left sidebar");
   await page.screenshot({ path: join(output, "update-available.png") });
@@ -63,7 +63,8 @@ try {
   assert.equal(retries, 1);
   await page.screenshot({ path: join(output, "download-recovery.png") });
   await page.getByRole("dialog", { name: "下载文件" }).getByRole("button", { name: "关闭面板" }).click();
-  await page.getByRole("button", { name: "打开 .claude-cage-workspace 的编辑器", exact: true }).click();
+  await page.getByRole("button", { name: ".claude-cage-workspace 的操作", exact: true }).click();
+  await page.getByRole("menuitem", { name: "打开文件", exact: true }).click();
   await page.getByRole("button", { name: "浏览器菜单", exact: true }).click();
   await page.getByRole("menuitem", { name: "恢复编辑器", exact: true }).click();
   await page.getByRole("dialog", { name: "重启编辑器？" }).getByRole("button", { name: "重启编辑器", exact: true }).click();

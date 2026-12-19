@@ -6,15 +6,19 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
+	"time"
 
-	agentvm "github.com/sylvinus/agent-vm"
-	"github.com/sylvinus/agent-vm/internal/host"
-	"github.com/sylvinus/agent-vm/internal/state"
-	"github.com/sylvinus/agent-vm/internal/vm"
-	"github.com/sylvinus/agent-vm/internal/vm/vmtest"
-	"github.com/sylvinus/agent-vm/internal/vmname"
+	agentvm "github.com/Lee-xeo/Claude-Cage"
+	"github.com/Lee-xeo/Claude-Cage/internal/cage"
+	"github.com/Lee-xeo/Claude-Cage/internal/diagnostics"
+	"github.com/Lee-xeo/Claude-Cage/internal/host"
+	"github.com/Lee-xeo/Claude-Cage/internal/state"
+	"github.com/Lee-xeo/Claude-Cage/internal/vm"
+	"github.com/Lee-xeo/Claude-Cage/internal/vm/vmtest"
+	"github.com/Lee-xeo/Claude-Cage/internal/vmname"
 )
 
 // setupRun runs setup against a fake, with the host's prerequisites taken
@@ -46,6 +50,31 @@ func (te *testEnv) setupBase(args []string) int {
 	return te.main(context.Background(), args)
 }
 
+func TestSetupRejectsLimaSocketPathBeforeBuilding(t *testing.T) {
+	stateDir := t.TempDir()
+	home := filepath.Join(stateDir, strings.Repeat("private-path-", 9))
+	t.Setenv("AGENT_VM_STATE_DIR", stateDir)
+	t.Setenv("AGENT_VM_LIMA_HOME", home)
+	t.Setenv("LIMA_HOME", "")
+	t.Setenv("CAGE_LOGICAL_LIMA_HOME", "")
+	t.Setenv(cage.ConfigEnv, filepath.Join(stateDir, "config.json"))
+	saved := skipPrereqs
+	skipPrereqs = true
+	t.Cleanup(func() { skipPrereqs = saved })
+
+	got := run(t, "setup", "--preinstall=none")
+	if got.Code != 1 || !strings.Contains(got.Stderr, cage.LimaSocketPathReason) ||
+		!strings.Contains(got.Stderr, "更短的本地目录") || strings.Contains(got.Stderr, stateDir) ||
+		strings.Contains(got.Stdout, "Creating base VM") {
+		t.Fatalf("setup should refuse the path before creating a VM: %+v", got)
+	}
+	for _, path := range []string{home, filepath.Join(stateDir, "logs")} {
+		if _, err := os.Stat(path); !os.IsNotExist(err) {
+			t.Fatalf("setup created Lima or setup state before preflight: %v", err)
+		}
+	}
+}
+
 func exportsOf(t *testing.T, stdin []string) map[string]string {
 	t.Helper()
 	if len(stdin) == 0 || !strings.HasSuffix(stdin[0], agentvm.SetupScript) {
@@ -53,8 +82,10 @@ func exportsOf(t *testing.T, stdin []string) map[string]string {
 	}
 	m := map[string]string{}
 	for _, l := range strings.Split(strings.TrimSuffix(stdin[0], agentvm.SetupScript), "\n") {
-		if k, v, ok := strings.Cut(strings.TrimPrefix(l, "export AGENT_VM_INSTALL_"), "="); ok {
-			m[k] = v
+		if rest, ok := strings.CutPrefix(l, "AGENT_VM_INSTALL_"); ok {
+			if k, v, ok := strings.Cut(rest, "="); ok {
+				m[k] = v
+			}
 		}
 	}
 	return m
@@ -75,8 +106,8 @@ func TestSetupPreinstall(t *testing.T) {
 		args []string
 		want string
 	}{
-		{[]string{"--preinstall=default"}, "python,node,docker,chromium,gh,claude,opencode,codex,vibe,mcp-chrome"},
-		{[]string{"--preinstall", "--disk", "20"}, "python,node,docker,chromium,gh,claude,opencode,codex,vibe,mcp-chrome"},
+		{[]string{"--preinstall=default"}, "python,node,docker,firefox,gh,claude,opencode,codex,vibe"},
+		{[]string{"--preinstall", "--disk", "20"}, "python,node,docker,firefox,gh,claude,opencode,codex,vibe"},
 		{[]string{"--preinstall=none"}, ""},
 		{[]string{"--preinstall=all"}, strings.Join(software, ",")},
 		{[]string{"--preinstall=python, docker,claude"}, "python,docker,claude"},
@@ -146,22 +177,22 @@ func TestSetupWizard(t *testing.T) {
 		t.Errorf("resources not shown: %s", te.out())
 	}
 
-	// Each component: Claude and Codex as extensions only, whose Chrome
-	// DevTools MCP needs Node.js; code-server makes the default memory 4.
+	// Each component: Claude and Codex as extensions only, whose Playwright
+	// MCP needs Node.js; code-server makes the default memory 4.
 	te, stdin = wizardRun(t,
 		"n",                   // the default set
 		"", "n", "y", "n", "", // Claude, OpenCode, Codex, Vibe, Pi
 		"y", "2", // code-server, extension only
-		"n", "y", "n", "y", "", // Docker, Chromium, gh, Chrome MCP, Playwright MCP
+		"n", "y", "n", "y", // Docker, Firefox, gh, Playwright MCP
 		"n", "y", "", "", // Python, Ruby, Rust, Go
 		"n", "15", "", "3") // resources
-	if got := on(exportsOf(t, stdin)); got != "node,ruby,chromium,code-server,code-claude,code-codex,mcp-chrome" {
+	if got := on(exportsOf(t, stdin)); got != "node,ruby,firefox,code-server,code-claude,code-codex,mcp-playwright" {
 		t.Errorf("picked: %s", got)
 	}
 	if b := te.fake.VMs[vmname.Template]; b.CPUs != 3 || b.Memory != 4<<30 || b.Disk != 15<<30 {
 		t.Errorf("resources: %+v", b)
 	}
-	if !strings.Contains(te.out(), "Node.js 24: yes (Chrome DevTools MCP uses npx)") || !strings.Contains(te.out(), "  agent-vm code\n") ||
+	if !strings.Contains(te.out(), "Node.js 24: yes (Playwright MCP uses npx)") || !strings.Contains(te.out(), "  agent-vm code\n") ||
 		strings.Contains(te.out(), "  agent-vm claude\n") {
 		t.Errorf("output: %s", te.out())
 	}
@@ -171,7 +202,7 @@ func TestSetupWizard(t *testing.T) {
 		"n",                    // the default set
 		"n", "y", "n", "n", "", // Claude, OpenCode, Codex, Vibe, Pi
 		"y", "2", // code-server, extension only
-		"n", "n", "n", // Docker, Chromium, gh
+		"n", "n", "n", // Docker, Firefox, gh
 		"n", "n", "", "", "", // Python, Node, Ruby, Rust, Go
 		"", // resources
 	)
@@ -245,6 +276,18 @@ func TestSetupExistingNote(t *testing.T) {
 	}
 }
 
+// An embedding program whose VM disk holds user data replaces the --reset advice.
+func TestSetupExistingNoteUsesEmbedderHint(t *testing.T) {
+	previous := StaleBaseHint
+	StaleBaseHint = "keep the disk and update its components"
+	t.Cleanup(func() { StaleBaseHint = previous })
+	te, _, _ := setupRun(t, "--preinstall=none")
+	te.fake.VMs["proj-deadbeef"] = &vm.Instance{Name: "proj-deadbeef", Status: vm.Stopped}
+	if te.setupBase([]string{"setup", "--preinstall=none"}) != 0 || !strings.Contains(te.out(), StaleBaseHint) || strings.Contains(te.out(), "--reset") {
+		t.Errorf("with a VM: %s", te.out())
+	}
+}
+
 func TestSetupBase(t *testing.T) {
 	te, code, stdin := setupRun(t, "--preinstall=none", "--disk", "12", "--memory=5", "--cpus", "2")
 	if code != 0 {
@@ -303,7 +346,8 @@ func TestCageCustomSetupUsesBashRegardlessOfGuestLoginShell(t *testing.T) {
 	if code != 0 {
 		t.Fatal(te.out())
 	}
-	t.Setenv("CLAUDE_CAGE_CONFIG", filepath.Join(t.TempDir(), "config.json"))
+	profile := t.TempDir()
+	t.Setenv("CLAUDE_CAGE_CONFIG", filepath.Join(profile, "config.json"))
 	if err := os.WriteFile(te.state.Path("setup.sh"), []byte("set -euo pipefail\nlocal_marker=ready\n"), 0600); err != nil {
 		t.Fatal(err)
 	}
@@ -311,6 +355,12 @@ func TestCageCustomSetupUsesBashRegardlessOfGuestLoginShell(t *testing.T) {
 	te.fake.ShellFunc = func(_ string, options vm.ShellOpts) int {
 		_, _ = io.Copy(io.Discard, options.Stdin)
 		commands = append(commands, strings.Join(options.Args, " "))
+		if len(commands) == 2 {
+			events, err := diagnostics.New(profile).EventsSince(time.Time{}, "setup")
+			if err != nil || len(events) == 0 || events[len(events)-1].Message != "Starting second-stage guest setup" {
+				t.Fatalf("second stage was not recorded before execution: %v %v", events, err)
+			}
+		}
 		return 0
 	}
 	if result := te.setupBase([]string{"setup", "--preinstall=none"}); result != 0 {
@@ -331,5 +381,92 @@ func TestCageSetupResumesExistingBuild(t *testing.T) {
 	log := te.fake.CallLog()
 	if strings.Contains(log, "create base-building") || !strings.Contains(log, "clone base-building base") {
 		t.Fatalf("partial build was recreated instead of resumed: %s", log)
+	}
+}
+
+// #1653: a build the Intel package began on Apple Silicon (QEMU, a qcow2
+// disk) is built again by the Apple Silicon package, whose vz cannot start
+// it; one whose disk fits the driver is still resumed.
+func TestCageSetupRebuildsBuildWhoseDiskTheDriverCannotUse(t *testing.T) {
+	for _, c := range []struct {
+		vmType, format string
+		rebuilt        bool
+	}{
+		{"vz", "qcow2", true},
+		{"qemu", "raw", true},
+		{"vz", "raw", false},
+		{"vz", "asif", false},
+		{"qemu", "qcow2", false},
+		{"vz", "", false},
+	} {
+		t.Run(c.vmType+"-"+c.format, func(t *testing.T) {
+			t.Setenv("CLAUDE_CAGE_CONFIG", filepath.Join(t.TempDir(), "config.json"))
+			te := newTestEnv(t, vmtest.New())
+			te.fake.VMs[building] = &vm.Instance{Name: building, Status: vm.Stopped, VMType: c.vmType, DiskFormat: c.format, CPUs: 2, Memory: 4 << 30, Disk: 24 << 30}
+			if code := te.setupBase([]string{"setup", "--preinstall=none"}); code != 0 {
+				t.Fatalf("setup failed: %s", te.out())
+			}
+			log := te.fake.CallLog()
+			if !strings.Contains(log, "clone base-building base") {
+				t.Fatalf("no base was made: %s", log)
+			}
+			if rebuilt := strings.Contains(log, "delete base-building\ncreate base-building"); rebuilt != c.rebuilt {
+				t.Fatalf("rebuilt=%v, want %v: %s\n%s", rebuilt, c.rebuilt, log, te.out())
+			}
+		})
+	}
+}
+
+func TestSetupCleansPartialReadOnlyBuildState(t *testing.T) {
+	te := newTestEnv(t, vmtest.New())
+	host.CPUs = func() int { return 64 }
+	host.MemGiB = func() int { return 256 }
+
+	for _, name := range []string{building, vmname.Template} {
+		partial := filepath.Join(LimaHome(te.state), name)
+		nested := filepath.Join(partial, "nested")
+		if err := os.MkdirAll(nested, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(partial, "cloud-config.yaml"), []byte("#cloud-config\n"), 0o444); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(nested, "lima-version"), []byte("2.0.0"), 0o444); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Chmod(nested, 0o500); err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = host.RemoveAllWritable(partial) })
+	}
+
+	if code := te.setupBase([]string{"setup", "--preinstall=none"}); code != 0 {
+		t.Fatalf("setup failed to clean read-only partial VM state (%d): %s", code, te.out())
+	}
+	if !strings.Contains(te.out(), "Detected partial VM state") {
+		t.Fatalf("expected partial VM state cleanup log, got: %s", te.out())
+	}
+	for _, name := range []string{building, vmname.Template} {
+		if _, err := os.Lstat(filepath.Join(LimaHome(te.state), name)); !os.IsNotExist(err) {
+			t.Fatalf("partial directory %s still exists: %v", name, err)
+		}
+	}
+}
+
+// The installers the setup script starts, the official ones among them,
+// do not inherit the session's own variables.
+func TestSetupSessionVariablesAreNotExported(t *testing.T) {
+	t.Setenv("CLAUDE_CAGE_CONFIG", filepath.Join(t.TempDir(), "config.json"))
+	t.Setenv("CAGE_SETUP_PROGRESS", "1")
+	script := cageInstallEnv() + install{"gh": true}.exports()
+	for _, line := range strings.Split(script, "\n") {
+		if strings.HasPrefix(strings.TrimSpace(line), "export ") && regexp.MustCompile(`(?i)cage|AGENT_VM`).MatchString(line) {
+			t.Errorf("exported to installers: %q", line)
+		}
+	}
+	for _, want := range []string{"\nCLAUDE_CAGE=1\n", "\nCAGE_SETUP_PROGRESS=1\n", "AGENT_VM_INSTALL_GH=1\n"} {
+		if !strings.Contains(script, want) {
+			t.Errorf("setup session misses %q", want)
+		}
 	}
 }

@@ -24,10 +24,10 @@ import (
 	"time"
 
 	"al.essio.dev/pkg/shellescape"
+	"github.com/Lee-xeo/Claude-Cage/internal/mobilelink"
+	"github.com/Lee-xeo/Claude-Cage/internal/relay"
+	"github.com/Lee-xeo/Claude-Cage/internal/remotelink"
 	"github.com/google/uuid"
-	"github.com/sylvinus/agent-vm/internal/mobilelink"
-	"github.com/sylvinus/agent-vm/internal/relay"
-	"github.com/sylvinus/agent-vm/internal/remotelink"
 	"golang.org/x/crypto/ssh"
 )
 
@@ -64,7 +64,10 @@ func mobileTestSSHRewrite(t *testing.T, s *Server, home string, env []string, re
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { listener.Close() })
+	t.Cleanup(func() {
+		s.link().session.close()
+		listener.Close()
+	})
 	dir := s.instanceDir()
 	if err = os.MkdirAll(dir, 0700); err != nil {
 		t.Fatal(err)
@@ -156,7 +159,11 @@ func mobileTestSSHRewrite(t *testing.T, s *Server, home string, env []string, re
 							go func() { _, _ = io.Copy(input, ch); _ = input.Close() }()
 							status := uint32(0)
 							if err := cmd.Run(); err != nil {
+								// Report the command's own status, as sshd does.
 								status = 1
+								if exit, ok := err.(*exec.ExitError); ok && exit.ExitCode() > 0 {
+									status = uint32(exit.ExitCode())
+								}
 							}
 							_, _ = ch.SendRequest("exit-status", false, ssh.Marshal(struct{ Status uint32 }{status}))
 							return

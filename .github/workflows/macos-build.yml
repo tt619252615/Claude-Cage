@@ -46,20 +46,16 @@ jobs:
       - uses: actions/setup-go@v5
         with:
           go-version-file: go.mod
+          cache: ${{ !inputs.release }}
       - uses: actions/setup-node@v4
         with:
           node-version: 24
-          cache: npm
+          cache: ${{ !inputs.release && 'npm' || '' }}
           cache-dependency-path: ui/package-lock.json
-      - uses: astral-sh/setup-uv@v10.3.3
+      - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3
       - name: Application version consistency
         run: |
           node scripts/check-version.mjs
-          node --test scripts/macos-sshfs-sources.test.mjs scripts/guest-os/tests/install-macos-project-tools.test.mjs
-      - name: Install SSHFS build dependencies
-        run: |
-          brew install glib gettext pcre2
-          brew upgrade glib gettext pcre2
       - name: Build the macOS application without release credentials
         env:
           CAGE_SIGNING_IDENTITY: '-'
@@ -68,25 +64,16 @@ jobs:
         run: |
           npm run --prefix ui lint
           npm test --prefix ui
-          node --test internal/cage/clipboard.test.cjs internal/cage/browser-audit.test.mjs internal/cage/browser-downloads.test.mjs internal/cage/browser-uploads.test.mjs internal/cage/browser-login.test.mjs internal/cage/browser-clipboard.test.mjs internal/cage/native-input.test.mjs internal/cage/display-density.test.mjs internal/cage/browser-wheel.test.mjs
+          node --test --test-timeout=300000 internal/cage/clipboard.test.cjs internal/cage/browser-audit.test.mjs internal/cage/browser-downloads.test.mjs internal/cage/browser-uploads.test.mjs internal/cage/browser-login.test.mjs internal/cage/browser-clipboard.test.mjs internal/cage/browser-visibility.test.mjs internal/cage/native-input.test.mjs internal/cage/display-density.test.mjs internal/cage/browser-wheel.test.mjs scripts/cleanup-apps.test.mjs
           uv run internal/cage/claude-account.test.py
           uv run internal/cage/display-governor.test.py
           uv run internal/cage/save-download.test.py
           uv run internal/cage/editor-migrate.test.py
-          uv run --no-project scripts/guest-os/tests/native-maintenance.py
-          uv run --no-project scripts/guest-os/tests/macos-release-downloads.py
           uv run --no-project internal/workbench/cache_maintenance_test.py
-      - name: Native Chrome capture window selection
-        run: |
-          check=$(mktemp -d "$RUNNER_TEMP/cage-window-selection.XXXXXX")
-          trap 'rm -rf "$check"' EXIT
-          xcrun swiftc -parse-as-library -O scripts/guest-os/macos-chrome-window-selection.swift scripts/guest-os/tests/macos-chrome-window-selection-test.swift -o "$check/test"
-          "$check/test"
-          xcrun swiftc -parse-as-library -O scripts/guest-os/macos-maintenance-compositor.swift scripts/guest-os/tests/macos-maintenance-compositor-test.swift -o "$check/maintenance-test"
-          "$check/maintenance-test"
       - name: Go tests and vet
         run: |
           make test-go
+          node scripts/test-proxy-core.mjs _output/proxy-core/mihomo
           go test -race ./internal/cage ./internal/managedproxy ./internal/workbench
           go vet ./cmd/cage ./internal/cage ./internal/managedproxy ./internal/workbench
       - name: Native application updater
@@ -95,10 +82,14 @@ jobs:
         run: node scripts/agent-cli-smoke.mjs "$PWD/_output/Cage.app/Contents/Resources/cage"
       - name: Native account credential status
         run: bash scripts/test-account-device.sh
+      - name: Native shared clipboard
+        run: bash scripts/test-shared-clipboard.sh
       - name: Patched networking and shared files
         run: go test github.com/containers/gvisor-tap-vsock/pkg/services/dns github.com/lima-vm/lima/v2/pkg/hostagent/dns github.com/lima-vm/lima/v2/pkg/networks/usernet github.com/lima-vm/sshocker/pkg/reversesshfs
       - name: Dependency licenses
         run: bash scripts/licenses --check
+      - name: Report what the application is made of
+        run: node scripts/package-size-report.mjs _output/Cage.app --title "macOS arm64 application"
       - name: Verify the application bundle
         run: |
           codesign --verify --deep --strict _output/Cage.app
@@ -151,14 +142,14 @@ jobs:
           [[ "$BUILD_REF" =~ ^[0-9a-f]{40}$ ]]
           [[ "$(git rev-parse HEAD)" == "$BUILD_REF" ]]
           [[ "$(uname -s)" == Darwin && "$(uname -m)" == arm64 ]]
+      # A release build restores no cache another branch or workflow wrote.
       - uses: actions/setup-go@v5
         with:
           go-version-file: go.mod
+          cache: false
       - uses: actions/setup-node@v4
         with:
           node-version: 24
-          cache: npm
-          cache-dependency-path: ui/package-lock.json
       - name: Build, sign, notarize and verify using a temporary keychain
         env:
           CAGE_MACOS_P12_BASE64: ${{ secrets.CAGE_MACOS_P12_BASE64 }}
@@ -175,11 +166,11 @@ jobs:
       - name: Stage only public release files
         run: |
           version=$(tr -d '\r\n' < VERSION)
-          source_version=$(sed -n 's/^version=//p' scripts/fetch-proxy-core.sh)
+          source_version=$(node scripts/proxy-core.mjs get version)
           release="$PWD/_output/releases/$version"
           node scripts/release-version.mjs metadata macos "$release/build-metadata.json"
           mkdir -p _output/ci-macos-release
-          cp "$release/Cage-$version-macos-arm64.dmg" "$release/mihomo-$source_version-source.tar.gz" "$release/cage-macos-guest-$version-source.tar.gz" "$release/SHA256SUMS" "$release/build-metadata.json" _output/ci-macos-release/
+          cp "$release/Cage-$version-macos-arm64.dmg" "$release/mihomo-$source_version-source.tar.gz" "$release/SHA256SUMS" "$release/build-metadata.json" _output/ci-macos-release/
           (cd _output/ci-macos-release && shasum -a 256 --check SHA256SUMS)
       - uses: actions/upload-artifact@v4
         with:

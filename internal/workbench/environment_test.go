@@ -3,14 +3,15 @@ package workbench
 import (
 	"bytes"
 	"encoding/json"
-	"github.com/sylvinus/agent-vm/internal/cage"
-	"github.com/sylvinus/agent-vm/internal/guestos"
 	"io"
 	"net/http"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/Lee-xeo/Claude-Cage/internal/cage"
+	"github.com/Lee-xeo/Claude-Cage/internal/desktopclient"
 )
 
 func TestEnvironmentUpgradeSeparatesPrivateLegacyWorkspaceFromVMIdentity(t *testing.T) {
@@ -20,7 +21,7 @@ func TestEnvironmentUpgradeSeparatesPrivateLegacyWorkspaceFromVMIdentity(t *test
 	}
 	t.Setenv("HOME", home)
 	t.Setenv("USERPROFILE", home)
-	for _, system := range []string{"linux", "macos", "windows"} {
+	for _, system := range []string{"linux"} {
 		t.Run(system, func(t *testing.T) {
 			s := testServer(t)
 			s.profile = filepath.Join(home, ".claude-cage", system)
@@ -32,11 +33,6 @@ func TestEnvironmentUpgradeSeparatesPrivateLegacyWorkspaceFromVMIdentity(t *test
 				}
 			}
 			s.preferences.Workspace = selected
-			if system == "macos" {
-				s.macosGuest = &guestos.MacOSProfile{Instance: "mac", User: "guest"}
-			} else if system == "windows" {
-				s.windowsGuest = &guestos.WindowsProfile{}
-			}
 			if err := writePrivate(filepath.Join(s.profile, "environment.json"), map[string]string{"directory": legacy}); err != nil {
 				t.Fatal(err)
 			}
@@ -58,7 +54,7 @@ func TestEnvironmentUpgradeSeparatesPrivateLegacyWorkspaceFromVMIdentity(t *test
 				if s.environmentDir() != cage.DefaultEnvironmentDir(s.profile) || s.workspace() != selected || cage.InstanceName(s.profile, s.environmentDir()) != identity {
 					t.Fatal("startup changed the VM identity or selected project")
 				}
-				if _, err := validateWorkspace(legacy, s.profile); err == nil {
+				if _, err := desktopclient.ValidateWorkspace(legacy, s.profile); err == nil {
 					t.Fatal("legacy location bypassed private-profile protection")
 				}
 				for _, file := range []string{disk, filepath.Join(legacy, "project.txt"), filepath.Join(s.profile, "account.json")} {
@@ -87,7 +83,7 @@ func TestEnvironmentIdentityDoesNotFollowLastProject(t *testing.T) {
 	if s.environmentDir() == previous || s.environmentDir() != environmentWorkspace(s.profile) || s.workspace() != previous {
 		t.Fatal("environment identity followed the selected project")
 	}
-	if _, err := validateWorkspace(s.environmentDir(), s.profile); err != nil {
+	if _, err := desktopclient.ValidateWorkspace(s.environmentDir(), s.profile); err != nil {
 		t.Fatal(err)
 	}
 	var saved Preferences

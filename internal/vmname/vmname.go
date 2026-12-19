@@ -13,7 +13,7 @@ import (
 	"regexp"
 	"strings"
 
-	"github.com/sylvinus/agent-vm/internal/paths"
+	"github.com/Lee-xeo/Claude-Cage/internal/paths"
 )
 
 // OldPrefix began every name 0.2 gave its VMs, in a Lima home it shared
@@ -23,6 +23,9 @@ const OldPrefix = "agent-vm-"
 // Template is the base VM every project's VM is cloned from. No project VM
 // has its name: theirs end with a hash.
 const Template = "base"
+
+// Building is the temporary VM used to build Template.
+const Building = Template + "-building"
 
 // The names Scratch makes.
 var scratchRe = regexp.MustCompile(`^[A-Za-z0-9-]+-scratch-[0-9a-f]{8}$`)

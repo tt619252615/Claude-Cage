@@ -58,18 +58,8 @@ func testClaudeAccountSwitchThroughSharedSession(t *testing.T, automatic bool) {
 		t.Fatal(err)
 	}
 	_ = os.WriteFile(filepath.Join(home, ".bash_profile"), []byte("export PATH="+shellescape.Quote(bin)+":/usr/bin:/bin\n"), 0600)
-	helper := filepath.Join(bin, "cage-claude-account")
-	original, _ := os.ReadFile("../cage/claude-account.py")
-	if err := os.WriteFile(helper, original, 0700); err != nil {
-		t.Fatal(err)
-	}
-	runtimeHelper, err := os.ReadFile("../cage/client_runtime.py")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(bin, "client_runtime.py"), runtimeHelper, 0600); err != nil {
-		t.Fatal(err)
-	}
+	installClaudeTestHelpers(t, bin)
+	helper := filepath.Join(bin, "claude-account")
 	var resumed atomic.Bool
 	model := mobileTestModel(t, &resumed)
 	t.Cleanup(model.Close)
@@ -106,7 +96,7 @@ func testClaudeAccountSwitchThroughSharedSession(t *testing.T, automatic bool) {
 	for _, id := range []string{strings.Repeat("a", 24), strings.Repeat("b", 24)} {
 		email := id[:1] + "@example.invalid"
 		list.Accounts = append(list.Accounts, claudeAccount{ID: id, Label: id[:1], Email: email, Enabled: true, Status: "ready", HandoffGroup: "test"})
-		config := filepath.Join(home, ".local/share/cage/claude-accounts", id, "config")
+		config := filepath.Join(home, ".local/share/workbench/claude-accounts", id, "config")
 		if err := writePrivate(filepath.Join(config, ".claude.json"), map[string]any{"hasCompletedOnboarding": true, "cachedGrowthBookFeatures": features, "cachedGrowthBookFeaturesAt": time.Now().UnixMilli(), "oauthAccount": map[string]string{"accountUuid": uuid.NewString(), "emailAddress": email}, "projects": map[string]any{project: map[string]bool{"hasTrustDialogAccepted": true}}}); err != nil {
 			t.Fatal(err)
 		}
@@ -117,12 +107,15 @@ func testClaudeAccountSwitchThroughSharedSession(t *testing.T, automatic bool) {
 			t.Fatal(err)
 		}
 	}
+	if automatic {
+		list.Accounts[0].Enabled = false
+	} // The manually chosen source is outside the automatic pool.
 	if err := s.saveClaudeAccounts(list); err != nil {
 		t.Fatal(err)
 	}
 	env := []string{"HOME=" + home, "PATH=" + bin + ":/usr/bin:/bin", "HTTP_PROXY=" + proxy, "HTTPS_PROXY=" + proxy, "NO_PROXY=localhost,127.0.0.1", "NODE_EXTRA_CA_CERTS=" + ca, "SSL_CERT_FILE=" + ca, "DISABLE_AUTOUPDATER=1", "TERM=xterm-256color"}
 	mobileTestSSHRewrite(t, s, home, env, func(command string) string {
-		return strings.ReplaceAll(command, "/usr/local/bin/cage-claude-account", helper)
+		return strings.ReplaceAll(command, "/usr/local/libexec/claude-account", helper)
 	})
 	// Rewrite the helper path in decoded launch payloads at the test boundary.
 	s.claudeAccounts.probe = func(ctx context.Context, id string) (claudeGuestSnapshot, error) {
@@ -130,7 +123,7 @@ func testClaudeAccountSwitchThroughSharedSession(t *testing.T, automatic bool) {
 	}
 	t.Cleanup(func() {
 		if t.Failed() {
-			states, _ := filepath.Glob(filepath.Join(home, ".local/share/cage/cli-channels/*/state.json"))
+			states, _ := filepath.Glob(filepath.Join(home, ".local/share/workbench/cli-channels/*/state.json"))
 			for _, path := range states {
 				b, _ := os.ReadFile(path)
 				t.Log(string(b))
@@ -168,9 +161,25 @@ func testClaudeAccountSwitchThroughSharedSession(t *testing.T, automatic bool) {
 		}
 		return view
 	}
-	response := request(s, "POST", "/api/mobile/cli/sessions", s.origin, `{"id":"`+id+`","workspace":"`+project+`"}`, true)
+	path := "/api/mobile/cli/sessions"
+	body := map[string]any{"id": id, "workspace": project}
+	if automatic {
+		path = "/api/terminals"
+		body = map[string]any{"kind": "claude", "workspace": project, "claude_account_id": list.Accounts[0].ID, "auto_handoff": true}
+	}
+	data, _ := json.Marshal(body)
+	response := request(s, "POST", path, s.origin, string(data), true)
 	if response.Code != 200 {
 		t.Fatal(response.Code, response.Body.String())
+	}
+	if automatic {
+		var started struct {
+			SessionID string `json:"cli_session_id"`
+		}
+		if json.Unmarshal(response.Body.Bytes(), &started) != nil || !mobileID(started.SessionID) {
+			t.Fatal("missing Code conversation", response.Body.String())
+		}
+		id = started.SessionID
 	}
 	wait := func(predicate func(mobileSession) bool) mobileSession {
 		t.Helper()
@@ -217,11 +226,10 @@ func testClaudeAccountSwitchThroughSharedSession(t *testing.T, automatic bool) {
 	if automatic {
 		// The real channel's StopFailure observation and a known exhausted
 		// quota are both required before the same production handoff can run.
-		record.SwitchPolicy = "allow"
-		if err := writePrivate(mobileRecordPath(s.profile, id), record); err != nil {
-			t.Fatal(err)
+		if record.SwitchPolicy != "allow" {
+			t.Fatal("startup did not persist automatic handoff", record.SwitchPolicy)
 		}
-		statePath := filepath.Join(home, ".local/share/cage/cli-channels", record.Connection, "state.json")
+		statePath := filepath.Join(home, ".local/share/workbench/cli-channels", record.Connection, "state.json")
 		data, err := os.ReadFile(statePath)
 		if err != nil {
 			t.Fatal(err)
@@ -239,9 +247,9 @@ func testClaudeAccountSwitchThroughSharedSession(t *testing.T, automatic bool) {
 			t.Fatal(err)
 		}
 		epoch, _ := s.account.access()
-		ctx := context.WithValue(context.Background(), mobileEpochKey{}, epoch)
+		ctx := context.WithValue(context.Background(), accountEpochKey{}, epoch)
 		lastUsage := time.Now()
-		s.maybeSwitchClaudeAccount(ctx, id, &lastUsage)
+		s.maybeSwitchClaudeAccount(ctx, id, &lastUsage, nil)
 		m.mu.Lock()
 		latest, err := m.record(s.profile, id)
 		m.mu.Unlock()

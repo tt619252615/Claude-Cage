@@ -4,7 +4,7 @@ import { mkdtempSync, readFileSync, writeFileSync, existsSync, rmSync } from 'no
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { spawnSync } from 'node:child_process';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import { test } from 'node:test';
 import { releaseAssets, checksumFor, releaseMetadata, platformMetadata, resolvePlatforms, request, publicManifestRelease } from './sync-release.mjs';
 
@@ -155,12 +155,12 @@ function androidFixture() {
 
 function versionedFixture(version, platforms) {
   const release = { tag_name: `v${version}`, prerelease: version.includes('-'), draft: false, assets: [] };
-  for (const suffix of ['macos-arm64.dmg', 'windows-amd64-setup.exe', 'linux-amd64.deb', 'android-arm64.apk'].filter((_, index) => platforms.includes(index))) {
+  for (const suffix of ['macos-arm64.dmg', 'windows-amd64-setup.exe', 'linux-amd64.deb', 'android-arm64.apk', 'macos-amd64.dmg'].filter((_, index) => platforms.includes(index))) {
     const name = `Cage-${version}-${suffix}`;
     release.assets.push({ name, state: 'uploaded', size: 100, digest: `sha256:${hash}`,
       browser_download_url: `https://github.com/Lee-xeo/Claude-Cage/releases/download/${release.tag_name}/${name}` });
   }
-  if (platforms.includes(0)) release.assets.push({ ...fixture().assets[2], browser_download_url: `https://github.com/Lee-xeo/Claude-Cage/releases/download/${release.tag_name}/mihomo-v1.19.33-source.tar.gz` });
+  if (platforms.includes(0) || platforms.includes(4)) release.assets.push({ ...fixture().assets[2], browser_download_url: `https://github.com/Lee-xeo/Claude-Cage/releases/download/${release.tag_name}/mihomo-v1.19.33-source.tar.gz` });
   return release;
 }
 
@@ -174,6 +174,16 @@ test('each platform retains its latest verified version and release notes indepe
     assert.equal(platforms[platform].releaseURL, `https://github.com/Lee-xeo/Claude-Cage/releases/tag/v${version}`);
     assert.ok(platforms[platform].downloadURL.includes(`/v${version}/Cage-${version}-`));
   }
+});
+
+test('the Intel Mac package is listed separately and older releases without it keep Apple Silicon', async () => {
+  const latest = versionedFixture('0.3.0', [0, 1, 2, 4]);
+  const platforms = await resolvePlatforms([latest, versionedFixture('0.2.9', [0, 1, 2])], async release => sums(release));
+  assert.equal(platforms.macosIntel.version, '0.3.0');
+  assert.ok(platforms.macosIntel.downloadURL.endsWith('/Cage-0.3.0-macos-amd64.dmg'));
+  assert.ok(platforms.macos.downloadURL.endsWith('/Cage-0.3.0-macos-arm64.dmg'));
+  const before = await resolvePlatforms([versionedFixture('0.2.9', [0, 1, 2])], async release => sums(release));
+  assert.equal(before.macosIntel, undefined);
 });
 
 test('new Android package replaces the fallback without relabeling other platforms', async () => {
@@ -215,6 +225,32 @@ test('unsigned Windows fallback retains its version and unsigned status', async 
   assert.equal(platforms.windows.unsigned, true);
 });
 
+test('website CLI syncs a complete tag from its public manifest when release history is rate limited', () => {
+  const directory = mkdtempSync(join(tmpdir(), 'cage-complete-tag-'));
+  const release = versionedFixture('0.2.5', [0, 1, 2, 3, 4]);
+  const manifest = sums(release);
+  const mock = join(directory, 'limited-fetch.mjs');
+  writeFileSync(mock, `
+    globalThis.fetch = async (url, options) => {
+      if (options.headers.Authorization) throw new Error('Unexpected credentials');
+      if (url.startsWith('https://api.github.com/')) {
+        return new Response('', { status: 403, headers: { 'x-ratelimit-remaining': '0' } });
+      }
+      if (url.endsWith('/SHA256SUMS')) return new Response(${JSON.stringify(manifest)});
+      if (options.method === 'HEAD') return new Response(null, { headers: { 'content-length': '100' } });
+      throw new Error('Unexpected request: ' + url);
+    };
+  `);
+  try {
+    const output = join(directory, 'release.json');
+    const result = spawnSync(process.execPath, ['--import', pathToFileURL(mock).href, fileURLToPath(new URL('./sync-release.mjs', import.meta.url)), '--tag', release.tag_name, '--output', output], { encoding: 'utf8' });
+    assert.equal(result.status, 0, result.stderr);
+    const metadata = JSON.parse(readFileSync(output, 'utf8'));
+    assert.deepEqual(metadata.platforms, platformMetadata(release, manifest));
+    assert.equal(Object.keys(metadata.platforms).length, 5);
+  } finally { rmSync(directory, { recursive: true, force: true }); }
+});
+
 test('website CLI discovers paginated releases and pins fallbacks to the requested release or older', () => {
   const directory = mkdtempSync(join(tmpdir(), 'cage-platform-fallback-'));
   const latest = versionedFixture('0.3.0', [0]); latest.published_at = '2026-11-14T00:00:00Z';
@@ -241,7 +277,7 @@ test('website CLI discovers paginated releases and pins fallbacks to the request
   try {
     for (const tag of [undefined, latest.tag_name, older.tag_name]) {
       const output = join(directory, 'release.json');
-      const result = spawnSync(process.execPath, ['--import', mock, fileURLToPath(new URL('./sync-release.mjs', import.meta.url)), '--output', output, ...(tag ? ['--tag', tag] : [])], { encoding: 'utf8' });
+      const result = spawnSync(process.execPath, ['--import', pathToFileURL(mock).href, fileURLToPath(new URL('./sync-release.mjs', import.meta.url)), '--output', output, ...(tag ? ['--tag', tag] : [])], { encoding: 'utf8' });
       assert.equal(result.status, 0, result.stderr);
       const metadata = JSON.parse(readFileSync(output, 'utf8'));
       assert.equal(metadata.platforms.android.version, '0.2.0');
@@ -302,7 +338,7 @@ test('archive-directory downloads the verified Android APK through the shipped C
   `);
   try {
     const output = join(directory, 'release.json'), downloads = join(directory, 'downloads');
-    const result = spawnSync(process.execPath, ['--import', mock, fileURLToPath(new URL('./sync-release.mjs', import.meta.url)), '--tag', release.tag_name, '--output', output, '--archive-directory', downloads], { encoding: 'utf8' });
+    const result = spawnSync(process.execPath, ['--import', pathToFileURL(mock).href, fileURLToPath(new URL('./sync-release.mjs', import.meta.url)), '--tag', release.tag_name, '--output', output, '--archive-directory', downloads], { encoding: 'utf8' });
     assert.equal(result.status, 0, result.stderr);
     const apk = release.assets.at(-1);
     assert.deepEqual(readFileSync(join(downloads, apk.name)), Buffer.from(payloads[apk.browser_download_url], 'base64'));
@@ -335,14 +371,17 @@ test('same-version unsigned Windows uses the version release and preserves the s
   assert.ok(!releaseMetadata(release, sums(fixture())).windowsPreview);
 });
 
-test('macOS verification checks all owned archives without requiring other-platform source files', () => {
+test('macOS verification checks all owned archives without requiring other-platform source files', {
+  // This shell integration test uses a POSIX PATH and an executable codesign stub.
+  skip: process.platform === 'win32' && 'requires a POSIX shell environment',
+}, () => {
   const directory = mkdtempSync(join(tmpdir(), 'cage-release-check-'));
   const script = new URL('../../scripts/verify-macos-release.sh', import.meta.url);
   const nativeReached = join(directory, 'native-check-reached');
   // Stop at the first macOS-specific validation. Hash verification above it
   // remains the actual shipped shell entry, including missing/duplicate checks.
   writeFileSync(join(directory, 'codesign'), '#!/bin/sh\nprintf reached > "$CAGE_TEST_NATIVE_MARKER"\nexit 42\n', { mode: 0o700 });
-  const owned = ['Cage-0.2.0-macos-arm64.dmg', 'mihomo-v1.19.33-source.tar.gz', 'cage-macos-guest-0.2.0-source.tar.gz'];
+  const owned = ['Cage-0.2.0-macos-arm64.dmg', 'mihomo-v1.19.33-source.tar.gz'];
   for (const name of owned) writeFileSync(join(directory, name), name);
   const valid = owned.map(name => `${createHash('sha256').update(name).digest('hex')}  ${name}\n`).join('');
   const extra = `${hash}  qemu-windows-full-source.zip\n${hash}  Cage-0.2.0-windows-amd64-setup.exe\n`;
@@ -352,13 +391,21 @@ test('macOS verification checks all owned archives without requiring other-platf
     return spawnSync('bash', [fileURLToPath(script), directory], { encoding: 'utf8', env: { ...process.env, PATH: `${directory}:${process.env.PATH}`, CAGE_TEST_NATIVE_MARKER: nativeReached } });
   };
   try {
-    assert.equal(run(valid + extra).status, 42, 'unrelated release assets blocked macOS checksum verification');
+    const checked = run(valid + extra);
+    assert.equal(checked.status, 42, checked.error?.message || checked.stderr ||
+      'unrelated release assets blocked macOS checksum verification');
     assert.ok(existsSync(nativeReached));
-    const missingGuest = valid.split('\n').filter(line => !line.includes(owned[2])).join('\n');
-    for (const invalid of [extra, valid + valid, missingGuest, valid.replace(/^[a-f0-9]{64}/, '0'.repeat(64))]) {
+    const missingSource = valid.split('\n').filter(line => !line.includes(owned[1])).join('\n');
+    for (const invalid of [extra, valid + valid, missingSource, valid.replace(/^[a-f0-9]{64}/, '0'.repeat(64))]) {
       assert.notEqual(run(invalid).status, 42);
       assert.ok(!existsSync(nativeReached), 'invalid macOS checksum reached native signature verification');
     }
+    // An Intel DMG beside it shares the Mihomo source; each DMG is checked.
+    const intel = 'Cage-0.2.0-macos-amd64.dmg';
+    writeFileSync(join(directory, intel), intel);
+    const both = valid + `${createHash('sha256').update(intel).digest('hex')}  ${intel}\n`;
+    assert.equal(run(both).status, 42, 'Intel DMG blocked macOS checksum verification');
+    assert.notEqual(run(valid).status, 42, 'an Intel DMG missing from SHA256SUMS reached native verification');
   } finally { rmSync(directory, { recursive: true, force: true }); }
 });
 

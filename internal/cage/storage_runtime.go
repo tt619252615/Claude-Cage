@@ -6,17 +6,11 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+
+	"github.com/Lee-xeo/Claude-Cage/internal/storagepath"
 )
 
-// StorageTransition identifies one cold move. Runtime state is captured before
-// the journal is published and survives process termination with that journal.
-type StorageTransition struct {
-	ID          string          `json:"id"`
-	Source      string          `json:"source"`
-	Destination string          `json:"destination"`
-	Backup      string          `json:"backup"`
-	State       json.RawMessage `json:"state,omitempty"`
-}
+type StorageTransition = storagepath.Transition
 
 type StorageRuntimeSnapshot struct {
 	State    json.RawMessage
@@ -42,7 +36,7 @@ var ErrStorageRuntimeRecovery = errors.New("环境迁移需要客机管理助手
 // RecoverStorage resolves the durable journal using its owning runtime. Plain
 // filesystem callers leave a native VM transaction intact until this succeeds.
 func RecoverStorage(ctx context.Context, profile string, runtime StorageRuntime) error {
-	if _, err := os.Stat(filepath.Join(profile, pendingFile)); errors.Is(err, os.ErrNotExist) {
+	if _, err := os.Stat(filepath.Join(profile, storagepath.PendingFile)); errors.Is(err, os.ErrNotExist) {
 		return nil
 	} else if err != nil {
 		return err
@@ -52,29 +46,4 @@ func RecoverStorage(ctx context.Context, profile string, runtime StorageRuntime)
 		return err
 	}
 	return lock.Close()
-}
-
-// CopyStorage copies an additional runtime-owned directory into a fresh private
-// directory. It uses the same sparse-file and digest verification as the move.
-func CopyStorage(ctx context.Context, source, target string, excluded []string, report func(int64, int64)) error {
-	for _, path := range excluded {
-		if !filepath.IsAbs(path) || sameStoragePath(path, source) || !StorageContains(source, path) {
-			return errors.New("客机管理文件超出当前存储目录")
-		}
-	}
-	if err := os.Mkdir(target, 0700); err != nil {
-		return err
-	}
-	return copyStorageExcluding(ctx, source, target, excluded, report)
-}
-
-func CopyStorageFile(ctx context.Context, source, target string) error {
-	info, err := os.Lstat(source)
-	if err != nil {
-		return err
-	}
-	if !info.Mode().IsRegular() {
-		return errors.New("环境磁盘需要真实本地文件")
-	}
-	return copyStorageFile(ctx, source, target, info, make([]byte, 1<<20), make([]byte, 1<<20), func(int) {})
 }

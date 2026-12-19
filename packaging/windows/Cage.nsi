@@ -14,6 +14,7 @@ ManifestSupportedOS all
 !include x64.nsh
 !include WinVer.nsh
 !include nsDialogs.nsh
+!include "installer-exit-codes.nsh"
 
 !ifndef APP_DIR
   !error "APP_DIR is required"
@@ -47,9 +48,12 @@ VIAddVersionKey /LANG=1033 "LegalCopyright" "Cage contributors"
 !endif
 
 !define MUI_ABORTWARNING
+!define MUI_LANGDLL_ALLLANGUAGES
+!define MUI_LANGDLL_WINDOWTITLE "Cage"
+!define MUI_LANGDLL_INFO "$(CageInstallerLanguage)"
 !define MUI_FINISHPAGE_RUN "$INSTDIR\Cage.exe"
 !define MUI_FINISHPAGE_RUN_NOTCHECKED
-!define MUI_FINISHPAGE_TEXT "Cage is installed.$\r$\n$\r$\nIf virtualization is unavailable, enable Windows Hypervisor Platform in Windows Features and restart Windows. Your projects and Cage data are preserved during upgrades and uninstall."
+!define MUI_FINISHPAGE_TEXT "$(CageFinishHelp)"
 !insertmacro MUI_PAGE_WELCOME
 !insertmacro MUI_PAGE_LICENSE "${APP_DIR}/LICENSE.txt"
 !define MUI_DIRECTORYPAGE_TEXT_TOP "$(CageDirectoryHelp)"
@@ -59,47 +63,54 @@ Page custom ShortcutOptionsPage ShortcutOptionsLeave
 !insertmacro MUI_PAGE_FINISH
 !insertmacro MUI_UNPAGE_CONFIRM
 !insertmacro MUI_UNPAGE_INSTFILES
-!insertmacro MUI_LANGUAGE "English"
-!insertmacro MUI_LANGUAGE "SimpChinese"
-
-LangString CageDirectoryHelp ${LANG_ENGLISH} "Choose where to install the Cage application. On first launch, you can choose a separate drive for the Linux image, download cache, and virtual disks before starting the environment."
-LangString CageDirectoryHelp ${LANG_SIMPCHINESE} "请选择 Cage 程序的安装目录。首次打开 Cage 后，可以在启动环境前单独选择存放 Linux 镜像、下载缓存和虚拟磁盘的磁盘。"
-LangString CageShortcutsTitle ${LANG_ENGLISH} "Shortcuts"
-LangString CageShortcutsTitle ${LANG_SIMPCHINESE} "快捷方式"
-LangString CageShortcutsHelp ${LANG_ENGLISH} "Choose where to add Cage shortcuts for your Windows account."
-LangString CageShortcutsHelp ${LANG_SIMPCHINESE} "选择为当前 Windows 用户添加的 Cage 快捷方式。"
-LangString CageDesktopShortcut ${LANG_ENGLISH} "Add a desktop shortcut"
-LangString CageDesktopShortcut ${LANG_SIMPCHINESE} "添加桌面快捷方式"
-LangString CageStartMenuShortcuts ${LANG_ENGLISH} "Add to the Start menu"
-LangString CageStartMenuShortcuts ${LANG_SIMPCHINESE} "添加到开始菜单"
-
-Var UpdateMode
+!include "CageInstallerOptions.nsh"
 Var StageDir
 Var BackupDir
 Var ExistingInstall
-Var DesktopShortcut
-Var StartMenuShortcuts
 Var DesktopShortcutControl
 Var StartMenuShortcutsControl
 Var InstallationMutex
+Var FolderInstallationMutex
 Var TransactionRecord
-Var DiagnosticFile
 Var InstallPhase
 Var InstallOutcome
 Var HelperExit
 Var DiagnosticArguments
+Var InstallerSystemLanguage
+Var BusyImage
+; JSON spelling of $BusyImage. Both only ever hold one of the fixed relative
+; images in ProbeApplicationStopped, never a user-chosen path or process name.
+Var BusyImageJson
+
+!include "CageInstallerLanguages.nsh"
+!include "CageInstallerLanguageSelection.nsh"
 
 Function WriteInstallDiagnostic
-  ${If} $DiagnosticFile != ""
-    Push $2
-    Push $3
+  Push $2
+  Push $3
+  Push $4
+  StrCpy $4 $DiagnosticFile
+  ; /S and /UPDATE have no installer window. Without /DIAGNOSTICS=, still
+  ; leave this same one-line record under TEMP. An interactive install stays
+  ; quiet unless that option was passed.
+  ${If} $4 == ""
+  ${AndIf} ${Silent}
+    StrCpy $4 "$TEMP\Cage-setup-diagnostics.json"
+  ${EndIf}
+  ${If} $4 != ""
     StrCpy $3 0
     IfErrors 0 +2
       StrCpy $3 1
     ClearErrors
-    FileOpen $2 "$DiagnosticFile" w
+    FileOpen $2 "$4" w
     ${IfNot} ${Errors}
-      FileWrite $2 '{"phase":"$InstallPhase","status":"$InstallOutcome","helperExit":"$HelperExit"}$\r$\n'
+      ; busyFile is added only while an application image is in use, so every
+      ; other record keeps exactly its previous three fields.
+      ${If} $BusyImageJson != ""
+        FileWrite $2 '{"phase":"$InstallPhase","status":"$InstallOutcome","helperExit":"$HelperExit","busyFile":"$BusyImageJson"}$\r$\n'
+      ${Else}
+        FileWrite $2 '{"phase":"$InstallPhase","status":"$InstallOutcome","helperExit":"$HelperExit"}$\r$\n'
+      ${EndIf}
       FileClose $2
     ${EndIf}
     ${If} $3 == 1
@@ -107,9 +118,10 @@ Function WriteInstallDiagnostic
     ${Else}
       ClearErrors
     ${EndIf}
-    Pop $3
-    Pop $2
   ${EndIf}
+  Pop $4
+  Pop $3
+  Pop $2
 FunctionEnd
 
 !macro InstallPhase NAME
@@ -127,7 +139,11 @@ Function un.WriteInstallDiagnostic
     ClearErrors
     FileOpen $2 "$DiagnosticFile" w
     ${IfNot} ${Errors}
-      FileWrite $2 '{"phase":"$InstallPhase","status":"$InstallOutcome","helperExit":"$HelperExit"}$\r$\n'
+      ${If} $BusyImageJson != ""
+        FileWrite $2 '{"phase":"$InstallPhase","status":"$InstallOutcome","helperExit":"$HelperExit","busyFile":"$BusyImageJson"}$\r$\n'
+      ${Else}
+        FileWrite $2 '{"phase":"$InstallPhase","status":"$InstallOutcome","helperExit":"$HelperExit"}$\r$\n'
+      ${EndIf}
       FileClose $2
     ${EndIf}
     ${If} $3 == 1
@@ -172,25 +188,68 @@ FunctionEnd
   Pop $1
   ${If} $0 == 0
     SetErrorLevel 2
-    Abort "无法锁定 Cage 安装操作，请核对系统权限后重试。"
+    Abort "$(CageSetupDetail0)"
   ${EndIf}
   StrCpy $InstallationMutex $0
   ${If} $1 == 183
     SetErrorLevel 2
-    Abort "另一个 Cage 安装或卸载仍在进行，请等待完成后重试。"
+    Abort "$(CageSetupDetail1)"
+  ${EndIf}
+!macroend
+
+!macro RequireFullLanguagePowerShell
+  ; installation-files.ps1 needs .NET calls and Add-Type. A WDAC or AppLocker
+  ; policy that locks PowerShell to ConstrainedLanguage stops it before it runs.
+  nsExec::ExecToStack '"$SYSDIR\WindowsPowerShell\v1.0\powershell.exe" -NoProfile -NonInteractive -Command "$$ExecutionContext.SessionState.LanguageMode"'
+  Pop $0
+  Pop $1
+  StrCpy $1 $1 12
+  ${If} $0 == 0
+  ${AndIf} $1 != "FullLanguage"
+    SetErrorLevel 2
+    ; The status line shows one line and cuts this text short.
+    MessageBox MB_ICONSTOP "$(CageSetupPowerShellPolicy)" /SD IDOK
+    Abort "$(CageSetupPowerShellPolicy)"
+  ${EndIf}
+!macroend
+
+!macro AcquireFolderInstallationMutex
+  ; Cage's launch guard checks this lock for its own folder only, so an
+  ; installer another account runs for its folder does not keep Cage closed.
+  nsExec::ExecToStack '"$SYSDIR\WindowsPowerShell\v1.0\powershell.exe" -NoProfile -ExecutionPolicy Bypass -File "$PLUGINSDIR\installation-files.ps1" -Operation lock-key -Target "$INSTDIR"'
+  Pop $0
+  Pop $1
+  StrLen $2 $1
+  ${If} $0 != 0
+  ${OrIf} $2 != 64
+    SetErrorLevel 2
+    Abort "$(CageSetupDetail0)"
+  ${EndIf}
+  System::Call 'kernel32::CreateMutexW(p 0, i 0, w "Global\Cage.Installation-$1") p.r0'
+  ${If} $0 == 0
+    SetErrorLevel 2
+    Abort "$(CageSetupDetail0)"
+  ${EndIf}
+  StrCpy $FolderInstallationMutex $0
+!macroend
+
+!macro ReleaseInstallationMutexes
+  ${If} $FolderInstallationMutex != ""
+    System::Call 'kernel32::CloseHandle(p $FolderInstallationMutex)'
+    StrCpy $FolderInstallationMutex ""
+  ${EndIf}
+  ${If} $InstallationMutex != ""
+    System::Call 'kernel32::CloseHandle(p $InstallationMutex)'
+    StrCpy $InstallationMutex ""
   ${EndIf}
 !macroend
 
 Function .onGUIEnd
-  ${If} $InstallationMutex != ""
-    System::Call 'kernel32::CloseHandle(p $InstallationMutex)'
-  ${EndIf}
+  !insertmacro ReleaseInstallationMutexes
 FunctionEnd
 
 Function un.onGUIEnd
-  ${If} $InstallationMutex != ""
-    System::Call 'kernel32::CloseHandle(p $InstallationMutex)'
-  ${EndIf}
+  !insertmacro ReleaseInstallationMutexes
 FunctionEnd
 
 Function LoadShortcutOptions
@@ -218,27 +277,6 @@ Function LoadShortcutOptions
   ${IfNot} ${Errors}
     StrCpy $StartMenuShortcuts $0
   ${EndIf}
-  ${GetParameters} $0
-  ClearErrors
-  ${GetOptions} $0 "/DESKTOPSHORTCUT=" $1
-  ${IfNot} ${Errors}
-    ${If} $1 != "0"
-    ${AndIf} $1 != "1"
-      SetErrorLevel 2
-      Abort "DESKTOPSHORTCUT must be 0 or 1."
-    ${EndIf}
-    StrCpy $DesktopShortcut $1
-  ${EndIf}
-  ClearErrors
-  ${GetOptions} $0 "/STARTMENUSHORTCUT=" $1
-  ${IfNot} ${Errors}
-    ${If} $1 != "0"
-    ${AndIf} $1 != "1"
-      SetErrorLevel 2
-      Abort "STARTMENUSHORTCUT must be 0 or 1."
-    ${EndIf}
-    StrCpy $StartMenuShortcuts $1
-  ${EndIf}
 FunctionEnd
 
 Function ShortcutOptionsPage
@@ -248,6 +286,7 @@ Function ShortcutOptionsPage
   ${If} $0 == error
     Abort
   ${EndIf}
+  nsDialogs::SetRTL $(^RTL)
   ${NSD_CreateCheckbox} 0 8u 100% 16u "$(CageDesktopShortcut)"
   Pop $DesktopShortcutControl
   ${NSD_SetState} $DesktopShortcutControl $DesktopShortcut
@@ -263,12 +302,11 @@ Function ShortcutOptionsLeave
   ${NSD_GetState} $StartMenuShortcutsControl $StartMenuShortcuts
 FunctionEnd
 
+!include "CageInstallerDirectory.nsh"
+
 Function SetDefaultInstallDirectory
-  ; NSIS removes /D= from $CMDLINE, so inspect the original command line.
-  System::Call 'kernel32::GetCommandLineW() w .r0'
-  ClearErrors
-  ${GetOptions} $0 "/D=" $1
-  ${IfNot} ${Errors}
+  ${If} $CageInstallDirectory != ""
+    StrCpy $INSTDIR $CageInstallDirectory
     Return
   ${EndIf}
   ; Keep upgrades in the registered location, including installations on C:.
@@ -279,12 +317,14 @@ Function SetDefaultInstallDirectory
   ${EndIf}
   System::Call 'kernel32::GetDriveTypeW(w "D:\") i .r0'
   ${If} $0 == 3
-    StrCpy $INSTDIR "D:\Cage"
+    !insertmacro PreferWritableInstallParent "D:\" "D:\Cage"
   ${EndIf}
 FunctionEnd
 
-!macro CheckStopped FILE
-  ${If} ${FileExists} "$INSTDIR\${FILE}"
+; Records the first busy image in $BusyImage and leaves the decision to the caller.
+!macro ProbeStopped FILE
+  ${If} $BusyImage == ""
+  ${AndIf} ${FileExists} "$INSTDIR\${FILE}"
     ; Exclusive write access also detects images whose VM/controller has no window.
     ; Process exit can precede release of its executable's sharing lock.
     ; Retry sharing/lock violations briefly; never replace an image still in use.
@@ -310,47 +350,81 @@ FunctionEnd
     Pop $2
     Pop $1
     ${If} $0 == -1
-      StrCpy $HelperExit "application_file_in_use"
-      SetErrorLevel 2
-      Abort "Quit Cage and stop its environment before installing or uninstalling."
+      ; Only the known relative image is reported. A failed exclusive open
+      ; does not identify which process holds it, so none is named.
+      StrCpy $BusyImage "${FILE}"
+      ; JSON needs each Windows separator escaped; the fixed names contain no
+      ; quotes or control characters.
+      !searchreplace CAGE_BUSY_IMAGE_JSON "${FILE}" "\" "\\"
+      StrCpy $BusyImageJson "${CAGE_BUSY_IMAGE_JSON}"
+      !undef CAGE_BUSY_IMAGE_JSON
+    ${Else}
+      System::Call 'kernel32::CloseHandle(p r0)'
     ${EndIf}
-    System::Call 'kernel32::CloseHandle(p r0)'
   ${EndIf}
 !macroend
 
+!macro CheckStopped FILE
+  StrCpy $BusyImage ""
+  StrCpy $BusyImageJson ""
+  !insertmacro ProbeStopped "${FILE}"
+  ${If} $BusyImage != ""
+    StrCpy $HelperExit "application_file_in_use"
+!ifdef __UNINSTALL__
+    ; un.onInit has no failure callback after Abort; record the busy file here.
+    StrCpy $InstallOutcome "failed"
+    Call un.WriteInstallDiagnostic
+!endif
+    SetErrorLevel 2
+    Abort "$(CageSetupStop)"
+  ${EndIf}
+!macroend
+
+!macro ProbeApplicationStopped
+  StrCpy $BusyImage ""
+  StrCpy $BusyImageJson ""
+  !insertmacro ProbeStopped "Cage.exe"
+  !insertmacro ProbeStopped "resources\cage.exe"
+  !insertmacro ProbeStopped "resources\mihomo.exe"
+  !insertmacro ProbeStopped "resources\runtime\qemu\qemu-system-x86_64.exe"
+!macroend
+
 Function .onInit
+  !insertmacro CageSelectInstallerLanguage
+  StrCpy $InstallerSystemLanguage $LANGUAGE
   StrCpy $InstallOutcome "running"
   StrCpy $HelperExit ""
-  ${GetParameters} $0
-  ${GetOptions} $0 "/DIAGNOSTICS=" $DiagnosticFile
+  SetShellVarContext current
+  SetRegView 64
+  Call LoadShortcutOptions
+  Call ParseCageInstallOptions
+  ${If} $CageOptionError != ""
+    StrCpy $InstallPhase "parsing_arguments"
+    StrCpy $InstallOutcome "failed"
+    StrCpy $HelperExit "invalid_installer_arguments"
+    Call WriteInstallDiagnostic
+    MessageBox MB_ICONSTOP "$CageOptionError" /SD IDOK
+    SetErrorLevel 2
+    Quit
+  ${EndIf}
   StrCpy $DiagnosticArguments ""
   ${If} $DiagnosticFile != ""
     StrCpy $DiagnosticArguments '-Diagnostics "$DiagnosticFile.helper.json"'
   ${EndIf}
   !insertmacro InstallPhase "initializing"
-  SetShellVarContext current
-  SetRegView 64
   ${IfNot} ${IsNativeAMD64}
-    MessageBox MB_ICONSTOP "This Cage package requires an Intel/AMD 64-bit version of Windows. Windows on ARM and 32-bit Windows are not supported."
+    MessageBox MB_ICONSTOP "$(CageSetupArch)"
     SetErrorLevel 1633
     Quit
   ${EndIf}
   ReadRegStr $0 HKLM "SOFTWARE\Microsoft\Windows NT\CurrentVersion" "CurrentBuildNumber"
   ${If} $0 < 19045
-    MessageBox MB_ICONSTOP "Cage requires Windows 10 22H2 (build 19045) or Windows 11. Update Windows and try again."
+    MessageBox MB_ICONSTOP "$(CageSetupWindows)"
     SetErrorLevel 1633
     Quit
   ${EndIf}
   Call SetDefaultInstallDirectory
-  Call LoadShortcutOptions
-  StrCpy $UpdateMode "0"
-  ${GetParameters} $0
-  ClearErrors
-  ${GetOptions} $0 "/UPDATE" $1
-  ${IfNot} ${Errors}
-    StrCpy $UpdateMode "1"
-    SetSilent silent
-  ${EndIf}
+  !insertmacro MUI_LANGDLL_DISPLAY
 FunctionEnd
 
 Function CheckDestination
@@ -359,13 +433,20 @@ Function CheckDestination
   ${OrIf} $INSTDIR == $0
   ${OrIf} $INSTDIR == "$0\"
     SetErrorLevel 2
-    Abort "Choose a dedicated application folder."
+    Abort "$(CageSetupDedicated)"
   ${EndIf}
   StrCpy $ExistingInstall "0"
   IfFileExists "$INSTDIR\Cage.install-id" existing
   ; IfFileExists with a wildcard also matches an empty directory.
   ${DirState} "$INSTDIR" $0
-  StrCmp $0 1 foreign done
+  ${If} $0 == 1
+    Goto foreign
+  ${EndIf}
+  ${If} $0 == -1
+  ${AndIf} ${FileExists} "$INSTDIR"
+    Goto foreign
+  ${EndIf}
+  Goto done
   existing:
     FileOpen $0 "$INSTDIR\Cage.install-id" r
     FileRead $0 $1
@@ -382,9 +463,30 @@ Function CheckDestination
     Goto done
   foreign:
     SetErrorLevel 2
-    Abort "The destination contains files from another installation. Choose an empty folder."
+    Abort "$(CageSetupOtherFiles)"
   done:
     ClearErrors
+FunctionEnd
+
+; Only discard the staged payload once the helper confirms rollback is complete.
+; Preserve both exit codes and the first failure's diagnostic on a double failure.
+Function FinishCancelledUpgrade
+  StrCpy $2 ""
+  ${If} $DiagnosticFile != ""
+    StrCpy $2 '-Diagnostics "$DiagnosticFile.complete.json"'
+  ${EndIf}
+  nsExec::ExecToStack '"$SYSDIR\WindowsPowerShell\v1.0\powershell.exe" -NoProfile -ExecutionPolicy Bypass -File "$PLUGINSDIR\installation-files.ps1" -Operation complete -Target "$INSTDIR" -Receipt "$TransactionRecord" $2'
+  Pop $0
+  Pop $1
+  ${If} $0 != 0
+  ${OrIf} ${FileExists} "$TransactionRecord"
+    DetailPrint "$1"
+    StrCpy $HelperExit "$HelperExit/complete:$0"
+    !insertmacro InstallPhase "completing_cancelled_upgrade"
+    SetErrorLevel 2
+    Abort "$(CageSetupDetail12)"
+  ${EndIf}
+  RMDir /r "$StageDir"
 FunctionEnd
 
 Function RestorePreservedFiles
@@ -394,7 +496,7 @@ Function RestorePreservedFiles
   ${If} $0 != 0
     DetailPrint "$1"
     SetErrorLevel 2
-    Abort "安装恢复尚未完成。文件分别保留在 $BackupDir 和 $StageDir，请保留这两个目录后重试。"
+    Abort "$(CageSetupDetail2)"
   ${EndIf}
   ; The installation folder was kept, so the previous entries move back into it.
   nsExec::ExecToStack '"$SYSDIR\WindowsPowerShell\v1.0\powershell.exe" -NoProfile -ExecutionPolicy Bypass -File "$PLUGINSDIR\installation-files.ps1" -Operation attach -Target "$INSTDIR" -Source "$BackupDir" $DiagnosticArguments'
@@ -403,47 +505,92 @@ Function RestorePreservedFiles
   ${If} $0 != 0
     DetailPrint "$1"
     SetErrorLevel 2
-    Abort "原安装目录未能恢复。文件保留在 $BackupDir，新程序保留在 $StageDir。"
+    Abort "$(CageSetupDetail3)"
   ${EndIf}
   nsExec::ExecToStack '"$SYSDIR\WindowsPowerShell\v1.0\powershell.exe" -NoProfile -ExecutionPolicy Bypass -File "$PLUGINSDIR\installation-files.ps1" -Operation complete -Target "$INSTDIR" -Receipt "$TransactionRecord" $DiagnosticArguments'
   Pop $0
   Pop $1
   ${If} $0 != 0
     SetErrorLevel 2
-    Abort "仍有文件需要核对，安装回执保留在 $TransactionRecord。请保留相关目录后处理。"
+    Abort "$(CageSetupDetail4)"
   ${EndIf}
 FunctionEnd
 
 Section "Cage" Main
   !insertmacro InstallPhase "acquiring_installation_lock"
   !insertmacro AcquireInstallationMutex
+  !insertmacro InstallPhase "checking_powershell_language"
+  !insertmacro RequireFullLanguagePowerShell
+  InitPluginsDir
+  SetOutPath "$PLUGINSDIR"
+  File /oname=installation-files.ps1 "installation-files.ps1"
+  File /oname=verified-file-deletion.cs "verified-file-deletion.cs"
+  ; PowerShell 5.1 Add-Type must not resolve NSIS's native System.dll as a
+  ; managed compiler reference from the plugin working directory.
+  SetOutPath "$TEMP"
   StrCpy $TransactionRecord "$INSTDIR.cage-installation.json"
   ${If} ${FileExists} "$TransactionRecord"
-    SetErrorLevel 2
-    Abort "存在未处理的安装事务记录：$TransactionRecord。请先按记录恢复保留的目录，再重试。"
+    !insertmacro InstallPhase "recovering_previous_installation"
+    nsExec::ExecToStack '"$SYSDIR\WindowsPowerShell\v1.0\powershell.exe" -NoProfile -ExecutionPolicy Bypass -File "$PLUGINSDIR\installation-files.ps1" -Operation recover-rollback -Target "$INSTDIR" $DiagnosticArguments'
+    Pop $0
+    Pop $1
+    StrCpy $HelperExit $0
+    Call WriteInstallDiagnostic
+    ${If} $0 != 0
+      DetailPrint "$1"
+      SetErrorLevel 2
+      Abort "$(CageSetupDetail5)"
+    ${EndIf}
   ${EndIf}
   !insertmacro InstallPhase "checking_destination"
   Call CheckDestination
   ${GetParent} "$INSTDIR" $0
-  CreateDirectory "$0"
-  GetTempFileName $StageDir "$0"
-  Delete "$StageDir"
-  CreateDirectory "$StageDir"
-  !insertmacro InstallPhase "unpacking_application"
-  SetOutPath "$StageDir"
+  !insertmacro InstallPhase "creating_staging_directory"
+  CreateDirectory "$0\"
+  !insertmacro CreateCageStage "$0\" $StageDir
+  ${If} $StageDir == ""
+    StrCpy $HelperExit "cannot_create_staging_directory/$CageStageError"
+    SetErrorLevel 2
+    Abort "$(CageSetupStage) ($CageStageError)"
+  ${EndIf}
   ClearErrors
+  SetOutPath "$StageDir"
+  ${If} ${Errors}
+    RMDir "$StageDir"
+    StrCpy $HelperExit "cannot_enter_staging_directory"
+    SetErrorLevel 2
+    Abort "$(CageSetupStage)"
+  ${EndIf}
+  ; File returns EXEC_ERROR when it cannot create or decompress a payload
+  ; file, and the section stops before the next instruction. A check after
+  ; File /r never runs for that abort, which is why the record stayed on
+  ; unpacking_application with an empty helperExit (#488). Mark the step
+  ; first so .onInstFailed can write it. WriteUninstaller only sets the
+  ; error flag and continues, so its check is separate and does run.
+  StrCpy $HelperExit "unpack_files"
+  !insertmacro InstallPhase "unpacking_application"
 !ifdef NSIS_WIN32_MAKENSIS
   File /r "${APP_DIR}\*"
 !else
   File /r "${APP_DIR}/*"
 !endif
+  ${If} ${Errors}
+    SetOutPath "$TEMP"
+    RMDir /r "$StageDir"
+    SetErrorLevel 2
+    Abort "$(CageSetupUnpack)"
+  ${EndIf}
+  ClearErrors
+  StrCpy $HelperExit "write_uninstaller"
+  !insertmacro InstallPhase "writing_uninstaller"
   WriteUninstaller "$StageDir\Uninstall.exe"
   ${If} ${Errors}
     SetOutPath "$TEMP"
     RMDir /r "$StageDir"
     SetErrorLevel 2
-    Abort "Could not unpack Cage. Check free disk space and folder permissions."
+    Abort "$(CageSetupUnpack)"
   ${EndIf}
+  StrCpy $HelperExit ""
 
   ; Install the bundled offline runtime only when WebView2 is absent.
   !insertmacro InstallPhase "detecting_webview_runtime"
@@ -455,7 +602,7 @@ Section "Cage" Main
   ${OrIf} $0 == "0.0.0.0"
     ${If} $1 == ""
     ${OrIf} $1 == "0.0.0.0"
-      DetailPrint "Installing the bundled Microsoft WebView2 runtime..."
+      DetailPrint "$(CageSetupWebView)"
       !insertmacro InstallPhase "installing_webview_runtime"
       ExecWait '"$StageDir\resources\runtime\MicrosoftEdgeWebView2RuntimeInstallerX64.exe" /silent /install' $0
       StrCpy $HelperExit $0
@@ -464,7 +611,7 @@ Section "Cage" Main
         SetOutPath "$TEMP"
         RMDir /r "$StageDir"
         SetErrorLevel 2
-        Abort "Microsoft WebView2 installation failed ($0). Install the runtime and retry."
+        Abort "$(CageSetupWebViewError)"
       ${EndIf}
     ${EndIf}
   ${EndIf}
@@ -476,11 +623,10 @@ Section "Cage" Main
     GetTempFileName $BackupDir "$0"
     Delete "$BackupDir"
   ${EndIf}
-  InitPluginsDir
-  SetOutPath "$PLUGINSDIR"
-  File /oname=installation-files.ps1 "installation-files.ps1"
-  File /oname=verified-file-deletion.cs "verified-file-deletion.cs"
-  DetailPrint "正在检查并保留已有项目和修改文件…"
+  ; Taken before the second probe below, so a Cage opened after it exits at
+  ; launch and one opened earlier is still found by that probe.
+  !insertmacro AcquireFolderInstallationMutex
+  DetailPrint "$(CageSetupDetail6)"
   !insertmacro InstallPhase "preparing_file_transaction"
   ; CageData is the default storage of a packaged Windows installation. It
   ; stays in place: a VM registered on it keeps its paths and open handles.
@@ -491,13 +637,23 @@ Section "Cage" Main
   Call WriteInstallDiagnostic
   DetailPrint "$1"
   ${If} $0 != 0
-    SetOutPath "$TEMP"
     RMDir /r "$StageDir"
     SetErrorLevel 2
-    Abort "无法安全保留现有文件，安装已停止。原安装目录已保留，请检查磁盘空间、文件占用和安装日志。"
+    Abort "$(CageSetupDetail7)"
   ${EndIf}
-  SetOutPath "$TEMP"
   ${If} $ExistingInstall == "1"
+    ; Cage can be opened again while the payload unpacks. Windows lets detach
+    ; rename a running image, so the old App and controller would keep running
+    ; from the backup folder and the new App would attach to that controller.
+    !insertmacro InstallPhase "rechecking_running_application"
+    !insertmacro ProbeApplicationStopped
+    ${If} $BusyImage != ""
+      StrCpy $HelperExit "application_file_in_use"
+      Call WriteInstallDiagnostic
+      Call FinishCancelledUpgrade
+      SetErrorLevel 2
+      Abort "$(CageSetupStop)"
+    ${EndIf}
     !insertmacro InstallPhase "moving_previous_application"
     ; The installation folder itself stays; only its program and personal
     ; entries move, so kept data and open handles below it are untouched.
@@ -508,14 +664,11 @@ Section "Cage" Main
     Call WriteInstallDiagnostic
     ${If} $0 != 0
       DetailPrint "$1"
-      nsExec::ExecToStack '"$SYSDIR\WindowsPowerShell\v1.0\powershell.exe" -NoProfile -ExecutionPolicy Bypass -File "$PLUGINSDIR\installation-files.ps1" -Operation complete -Target "$INSTDIR" -Receipt "$TransactionRecord" $DiagnosticArguments'
-      Pop $0
-      Pop $1
-      RMDir /r "$StageDir"
+      Call FinishCancelledUpgrade
       SetErrorLevel 2
-      Abort "Could not move the installed application. Quit Cage, close programs using files in its folder, and retry."
+      Abort "$(CageSetupBusyFiles)"
     ${EndIf}
-    DetailPrint "正在迁入个人文件并保留原有链接…"
+    DetailPrint "$(CageSetupDetail8)"
     !insertmacro InstallPhase "moving_personal_files"
     nsExec::ExecToStack '"$SYSDIR\WindowsPowerShell\v1.0\powershell.exe" -NoProfile -ExecutionPolicy Bypass -File "$PLUGINSDIR\installation-files.ps1" -Operation move -Target "$StageDir" -Source "$BackupDir" -Receipt "$TransactionRecord" $DiagnosticArguments'
     Pop $0
@@ -527,7 +680,7 @@ Section "Cage" Main
       Call RestorePreservedFiles
       RMDir /r "$StageDir"
       SetErrorLevel 2
-      Abort "个人文件未能迁入新程序目录，原安装已恢复。请关闭占用文件的程序后重试。"
+      Abort "$(CageSetupDetail9)"
     ${EndIf}
   ${Else}
     RMDir "$INSTDIR"
@@ -535,7 +688,10 @@ Section "Cage" Main
   !insertmacro InstallPhase "publishing_application"
   ClearErrors
   ${If} $BackupDir != ""
+  ${OrIf} ${FileExists} "$INSTDIR\*.*"
     ; The kept installation folder receives the staged entries one by one.
+    ; A pre-created empty folder whose handle is held by another process
+    ; stays in place after RMDir and is populated the same way.
     nsExec::ExecToStack '"$SYSDIR\WindowsPowerShell\v1.0\powershell.exe" -NoProfile -ExecutionPolicy Bypass -File "$PLUGINSDIR\installation-files.ps1" -Operation attach -Target "$INSTDIR" -Source "$StageDir" $DiagnosticArguments'
     Pop $0
     Pop $1
@@ -546,19 +702,42 @@ Section "Cage" Main
       SetErrors
     ${EndIf}
   ${Else}
-    Rename "$StageDir" "$INSTDIR"
+    ; Security software can briefly hold files just extracted to the staging
+    ; folder, which denies renaming it. Retry for up to ten seconds and record
+    ; the last Win32 error in the diagnostic instead of the previous helper's.
+    StrCpy $2 0
+    publish_retry:
+    System::Call 'kernel32::MoveFileExW(w "$StageDir", w "$INSTDIR", i 0) i .r0 ?e'
+    Pop $1
+    ${If} $0 == 0
+      IntOp $2 $2 + 1
+      ${If} $2 < 20
+        Sleep 500
+        Goto publish_retry
+      ${EndIf}
+      StrCpy $HelperExit "win32:$1"
+      Call WriteInstallDiagnostic
+      SetErrors
+    ${EndIf}
   ${EndIf}
   ${If} ${Errors}
     ${If} $BackupDir != ""
       Call RestorePreservedFiles
     ${EndIf}
     RMDir /r "$StageDir"
+    ${If} $BackupDir == ""
+      ; A first installation has nothing to restore: remove its receipt so a
+      ; retry is not refused. The helper keeps it if any entry was involved.
+      nsExec::ExecToStack '"$SYSDIR\WindowsPowerShell\v1.0\powershell.exe" -NoProfile -ExecutionPolicy Bypass -File "$PLUGINSDIR\installation-files.ps1" -Operation abandon -Target "$INSTDIR" -Receipt "$TransactionRecord" $DiagnosticArguments'
+      Pop $0
+      Pop $1
+    ${EndIf}
     SetErrorLevel 2
-    Abort "Could not install Cage. The previous installation has been restored."
+    Abort "$(CageSetupRestore)"
   ${EndIf}
   ${If} $BackupDir != ""
     !insertmacro InstallPhase "cleaning_previous_application"
-    DetailPrint "正在清理已核对的旧程序文件…"
+    DetailPrint "$(CageSetupDetail10)"
     nsExec::ExecToStack '"$SYSDIR\WindowsPowerShell\v1.0\powershell.exe" -NoProfile -ExecutionPolicy Bypass -File "$PLUGINSDIR\installation-files.ps1" -Operation cleanup -Target "$INSTDIR" -Source "$BackupDir" -Receipt "$TransactionRecord" $DiagnosticArguments'
     Pop $0
     Pop $1
@@ -566,9 +745,9 @@ Section "Cage" Main
     Call WriteInstallDiagnostic
     DetailPrint "$1"
     ${If} $0 != 0
-      DetailPrint "旧目录中仍有需要保留的文件：$BackupDir"
+      DetailPrint "$(CageSetupDetail11)"
       SetErrorLevel 2
-      Abort "安装仍有待恢复的文件。请保留 $TransactionRecord 及其中记录的目录，再处理恢复。"
+      Abort "$(CageSetupDetail12)"
     ${EndIf}
   ${Else}
     !insertmacro InstallPhase "completing_file_transaction"
@@ -579,10 +758,17 @@ Section "Cage" Main
     Call WriteInstallDiagnostic
     ${If} $0 != 0
       SetErrorLevel 2
-      Abort "安装回执未能完成，记录保留在 $TransactionRecord。"
+      Abort "$(CageSetupDetail13)"
     ${EndIf}
   ${EndIf}
   !insertmacro InstallPhase "registering_installation"
+  ; WriteRegStr only sets the error flag. Shortcuts and a later helper clear
+  ; it, and the terminal registration exit code used to be discarded. A
+  ; read-only HKCU Uninstall parent (Win32 error 5) then still reached
+  ; .onInstSuccess as completed/success with the file helper's exit code
+  ; (#1617). Re-read InstallLocation, and keep this helper's code separate
+  ; from the language seed below. Published files stay either way.
+  ClearErrors
   WriteRegStr HKCU "${UNINSTALL_KEY}" "DisplayName" "Cage"
   WriteRegStr HKCU "${UNINSTALL_KEY}" "DisplayVersion" "${VERSION}"
   WriteRegStr HKCU "${UNINSTALL_KEY}" "Publisher" "Cage contributors"
@@ -592,6 +778,15 @@ Section "Cage" Main
   WriteRegStr HKCU "${UNINSTALL_KEY}" "DisplayIcon" "$INSTDIR\Cage.exe,0"
   WriteRegDWORD HKCU "${UNINSTALL_KEY}" "NoModify" 1
   WriteRegDWORD HKCU "${UNINSTALL_KEY}" "NoRepair" 1
+  StrCpy $R0 0
+  ${If} ${Errors}
+    StrCpy $R0 1
+  ${EndIf}
+  ReadRegStr $1 HKCU "${UNINSTALL_KEY}" "InstallLocation"
+  ${If} $1 != "$INSTDIR"
+    StrCpy $R0 1
+  ${EndIf}
+  ClearErrors
   SetOutPath "$INSTDIR"
   ${If} $DesktopShortcut == 1
     CreateShortcut "$DESKTOP\Cage.lnk" "$INSTDIR\Cage.exe"
@@ -607,13 +802,76 @@ Section "Cage" Main
     Delete "$SMPROGRAMS\Cage\Uninstall Cage.lnk"
     RMDir "$SMPROGRAMS\Cage"
   ${EndIf}
+  ClearErrors
   WriteRegDWORD HKCU "${UNINSTALL_KEY}" "DesktopShortcut" $DesktopShortcut
   WriteRegDWORD HKCU "${UNINSTALL_KEY}" "StartMenuShortcuts" $StartMenuShortcuts
+  ; These values are not InstallLocation. A read-only key fails both, and the
+  ; diagnostic names each one that did not stick.
+  StrCpy $R2 0
+  ${If} ${Errors}
+    StrCpy $R2 1
+  ${EndIf}
+  File /oname=$PLUGINSDIR\terminal-path.ps1 "..\..\cmd\cage\terminal-path.ps1"
+  nsExec::ExecToLog /TIMEOUT=20000 '"$SYSDIR\WindowsPowerShell\v1.0\powershell.exe" -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "$PLUGINSDIR\terminal-path.ps1" -InstallLocation "$INSTDIR" -Action Register'
+  Pop $0
+  StrCpy $R1 $0
+  ${If} $R1 == 0
+    SendMessage ${HWND_BROADCAST} ${WM_SETTINGCHANGE} 0 "STR:Environment" /TIMEOUT=3000
+  ${EndIf}
+  ${If} $R0 == 1
+  ${OrIf} $R2 == 1
+  ${OrIf} $R1 != 0
+    StrCpy $HelperExit ""
+    ${If} $R0 == 1
+      StrCpy $HelperExit "install_location"
+    ${EndIf}
+    ${If} $R2 == 1
+      ${If} $HelperExit == ""
+        StrCpy $HelperExit "shortcut_preferences"
+      ${Else}
+        StrCpy $HelperExit "$HelperExit/shortcut_preferences"
+      ${EndIf}
+    ${EndIf}
+    ${If} $R1 != 0
+      ${If} $HelperExit == ""
+        StrCpy $HelperExit "terminal_path:$R1"
+      ${Else}
+        StrCpy $HelperExit "$HelperExit/terminal_path:$R1"
+      ${EndIf}
+    ${EndIf}
+    StrCpy $InstallOutcome "failed"
+    Call WriteInstallDiagnostic
+    DetailPrint "$(CageSetupRegistration)"
+    !insertmacro ReleaseInstallationMutexes
+    ; /UPDATE has already published the new files. Exit 2 rolls them back.
+    ; Exit 3 does too when the helper is an older installed copy that only
+    ; accepts 0. Return 3 only after that helper passes the shared switch.
+    ${If} $UpdateMode == 1
+      ${If} $RegistrationResultKnown == 1
+        SetErrorLevel ${CAGE_EXIT_REGISTRATION_INCOMPLETE}
+      ${Else}
+        SetErrorLevel 0
+      ${EndIf}
+    ${Else}
+      SetErrorLevel 2
+    ${EndIf}
+    Abort "$(CageSetupRegistration)"
+  ${EndIf}
+  ${If} $LANGUAGE != $InstallerSystemLanguage
+    ; Seed a fresh profile after a successful interactive installation.
+    nsExec::ExecToLog /TIMEOUT=10000 '"$INSTDIR\resources\cage.exe" interface-language --seed-windows-id "$LANGUAGE"'
+    Pop $0
+  ${EndIf}
+  StrCpy $HelperExit "0"
   !insertmacro InstallPhase "completed"
+  ; Release before the finish page: its Run option and the new shortcuts start
+  ; Cage, whose launch guard treats a held installation mutex as busy.
+  !insertmacro ReleaseInstallationMutexes
   SetErrorLevel 0
 SectionEnd
 
 Function un.onInit
+  !insertmacro CageSelectInstallerLanguage
   StrCpy $InstallOutcome "running"
   StrCpy $HelperExit ""
   StrCpy $DiagnosticArguments ""
@@ -632,7 +890,7 @@ Function un.onInit
     StrCpy $HelperExit "identity_mismatch"
     Call un.WriteInstallDiagnostic
     SetErrorLevel 2
-    Abort "This is not a Cage installation folder."
+    Abort "$(CageSetupIdentity)"
   ${EndIf}
   !insertmacro UninstallPhase "checking_stopped_processes"
   !insertmacro CheckStopped "Cage.exe"
@@ -649,7 +907,7 @@ Section "Uninstall"
     StrCpy $HelperExit "pending_install_transaction"
     Call un.WriteInstallDiagnostic
     SetErrorLevel 2
-    Abort "存在待恢复的安装事务，请先处理 $INSTDIR.cage-installation.json 中记录的目录。"
+    Abort "$(CageSetupDetail14)"
   ${EndIf}
   InitPluginsDir
   SetOutPath "$PLUGINSDIR"
@@ -659,6 +917,9 @@ Section "Uninstall"
   ; PowerShell 5.1 Add-Type must not resolve NSIS's native System.dll as a
   ; managed compiler reference from the plugin working directory.
   SetOutPath "$TEMP"
+  !insertmacro UninstallPhase "checking_powershell_language"
+  !insertmacro RequireFullLanguagePowerShell
+  !insertmacro AcquireFolderInstallationMutex
   !insertmacro UninstallPhase "removing_owned_files"
   nsExec::ExecToStack '"$SYSDIR\WindowsPowerShell\v1.0\powershell.exe" -NoProfile -ExecutionPolicy Bypass -File "$PLUGINSDIR\installation-files.ps1" -Operation uninstall -Target "$INSTDIR" -Manifest "$PLUGINSDIR\install-files.json" $DiagnosticArguments'
   Pop $0
@@ -668,9 +929,13 @@ Section "Uninstall"
   DetailPrint "$1"
   ${If} $0 != 0
     SetErrorLevel 2
-    Abort "部分程序文件正在使用或无法读取，卸载未完成。个人文件已保留，请关闭占用程序后重试。"
+    Abort "$(CageSetupDetail15)"
   ${EndIf}
   !insertmacro UninstallPhase "removing_shortcuts_and_registration"
+  File /oname=$PLUGINSDIR\terminal-path.ps1 "..\..\cmd\cage\terminal-path.ps1"
+  nsExec::ExecToLog /TIMEOUT=20000 '"$SYSDIR\WindowsPowerShell\v1.0\powershell.exe" -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "$PLUGINSDIR\terminal-path.ps1" -InstallLocation "$INSTDIR" -Action Unregister'
+  Pop $0
+  SendMessage ${HWND_BROADCAST} ${WM_SETTINGCHANGE} 0 "STR:Environment" /TIMEOUT=3000
   Delete "$DESKTOP\Cage.lnk"
   Delete "$SMPROGRAMS\Cage\Cage.lnk"
   Delete "$SMPROGRAMS\Cage\Uninstall Cage.lnk"

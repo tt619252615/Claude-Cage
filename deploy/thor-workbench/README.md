@@ -1,12 +1,16 @@
 # Thor 上的 Cage 工作台
 
-这套部署以 Claude-Cage 0.1.8 (9a35a1452cc8) 为基线. 标准 Cage 后端继续监听回环地址, 由独立 HTTPS 入口接入局域网. Herdr 0.9.5 继续管理终端和 Agent, 网页只负责渲染标签的图标与动效.
+这套部署以 Claude-Cage v0.2.7-rc (66c87e32b43f) 为基线. 标准 Cage 后端继续监听回环地址, 由独立 HTTPS 入口接入局域网. Herdr 0.9.5 继续管理终端和 Agent, 网页只负责渲染标签的图标与动效.
 
 ### 在 iPhone 上继续操作 Herdr
 
 已能从局域网登录且客机正在运行 Herdr 时, 在仓库根目录执行 `bash deploy/thor-workbench/phone/install.sh`, 再运行 `cage-phone` 扫码登录. 入口使用独立的 17779 端口. [手机安装和外网接入指南](phone/README.md) 包含前置条件, 翻译输入, 后台新建终端, WireGuard 配对与超时排查.
 
-### 使用 v0.1.8-thor.2 更新包
+### 从旧版 Thor 升级浏览器
+
+从此分支同时构建 Cage 后端和 Thor LAN 入口. 首次启动已有环境时保持代理可用, 等待 Firefox ESR 安装完成. Cage 会尝试导入默认浏览器最近 500 条 Chromium 记录里的普通网页. 原资料和 Cage 收藏会保留, 网站 Cookie, 密码, 登录状态, 扩展和打开的标签页需要在 Firefox 中重新配置. [浏览历史与迁移细节](../../docs/guide/browser.md#从-chromium-升级到-firefox)
+
+### 旧版 v0.1.8-thor.2 更新包
 
 [下载更新包和 SHA256SUMS](https://github.com/tt619252615/Claude-Cage/releases/tag/v0.1.8-thor.2). 适用于已有 Cage 0.1.8 的 Linux x86_64 主机. 新部署请从第 1 节开始.
 
@@ -34,13 +38,13 @@ cd cage-0.1.8-thor.2-linux-amd64
 | 范围 | 上限 | 生效时间 |
 | --- | ---: | --- |
 | 宿主为 Cage 创建的 slice 和容器 scope | 16384 | 创建容器或从停止状态启动 |
-| 客机工作用户 `user-1000.slice` | 8192 | 每次冷启动时, 建立项目共享和网络连接之前 |
+| 客机工作用户 `user-1000.slice` | 8192 | 每次冷启动时, 建立网络连接之前 |
 
 上限统计进程和线程总数. 所有终端共用工作用户额度, 它计入容器总额. 这不会增加 CPU 或内存容量. 构建镜像仍使用原来的 512 上限.
 
 容器迁移基于 [上游 #405](https://github.com/Lee-xeo/Claude-Cage/pull/405). 已有容器只更新与配置不符的项. 单独更新 PID 上限时保留 CPU, 内存和交换空间设置. 如果资源迁移失败或核验不通过, 启动会中止. 客机使用 `/run/systemd/system/user-1000.slice.d/90-cage-tasks.conf` 覆盖旧限额, 保留原有持久配置.
 
-在仓库根目录运行 `make cage VERSION=0.1.8-thor.2`, 然后运行 `_output/bin/cage verify-web-assets`. 这两步只生成和检查构建产物. 安排停机前记录原容器限额和出口 IP, 备份后端与配置. 保存工作并正常退出 Agent, 停止环境后再更换后端. 只刷新网页不会迁移限额.
+在仓库根目录运行 `make cage`, 然后运行 `_output/bin/cage verify-web-assets`. 这两步只生成和检查构建产物. 安排停机前记录原容器限额和出口 IP, 备份后端与配置. 保存工作并正常退出 Agent, 停止环境后再更换后端. 只刷新网页不会迁移限额.
 
 启动后先核对工作台的容器资源, 再从客机终端运行以下命令. 确认容器显示 16384, 工作用户显示 8192, 网络核验和出口 IP 符合预期后再启动 Agent.
 

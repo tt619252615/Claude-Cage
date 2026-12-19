@@ -6,6 +6,7 @@
 <script>
 (async () => {
   const args = new URLSearchParams(location.hash.slice(1));
+  if (!args.has("report")) return;
   const report = new URL(args.get("report"));
   if (report.protocol !== "http:" || report.hostname !== "127.0.0.1" || !report.port ||
       report.username || report.password || report.search || report.hash || !/^\/[0-9a-f]{48}$/.test(report.pathname)) return;
@@ -20,8 +21,8 @@
     if (location.origin !== "http://198.18.0.254") return;
     try {
       const response = await fetch("/egress", {credentials: "omit", cache: "no-store", signal: AbortSignal.timeout(14000)});
-      const {ip} = await response.json();
-      result.network = {status: response.status, ip};
+      const data = await response.json();
+      result.network = {status: response.status, ip: data.ip, error: data.error, reason: data.reason, retryable: data.retryable};
     } catch { result.network = {status: 0}; }
   }
   report.searchParams.set("result", JSON.stringify(result));

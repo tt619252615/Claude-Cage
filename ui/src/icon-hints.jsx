@@ -16,6 +16,9 @@ export function IconHints() {
     let focused = null;
     let touchTimer;
     let longPressed = null;
+    // A control can stay under the pointer while its label changes, including
+    // when another window hides account names.
+    const labelObserver = new MutationObserver(dismiss);
 
     function candidate(node) {
       const element = node instanceof Element ? node.closest('button, a[href], [role="button"], [role="img"][aria-label], svg[aria-label]') : null;
@@ -33,12 +36,14 @@ export function IconHints() {
     }
 
     function hide() {
+      labelObserver.disconnect();
       if (current && savedTitle !== null && !current.hasAttribute("title")) current.setAttribute("title", savedTitle);
       if (current && temporaryLabel && current.getAttribute("aria-label") === savedTitle) current.removeAttribute("aria-label");
       current = null;
       savedTitle = null;
       temporaryLabel = false;
       hint.hidden = true;
+      hint.textContent = "";
     }
     function show(element) {
       if (!element?.isConnected) { hide(); return; }
@@ -51,6 +56,7 @@ export function IconHints() {
         if (!element.hasAttribute("aria-label")) { element.setAttribute("aria-label", savedTitle); temporaryLabel = true; }
         element.removeAttribute("title");
       }
+      labelObserver.observe(element, { attributeFilter: ["title", "aria-label"] });
       (element.closest("dialog[open]") || document.body).append(hint);
       hint.hidden = false;
       const box = element.getBoundingClientRect();
@@ -70,7 +76,15 @@ export function IconHints() {
       hovering = null;
       if (focused) show(focused); else hide();
     }
-    function focus(event) { focused = candidate(event.target); if (focused) show(focused); }
+    // Script and pointer focus (a dialog focusing its close button) must not pop a hint.
+    function keyboardFocus(element) {
+      try { return element.matches(":focus-visible"); } catch { return true; }
+    }
+    function focus(event) {
+      const element = candidate(event.target);
+      focused = element && keyboardFocus(element) ? element : null;
+      if (focused) show(focused);
+    }
     function blur(event) { if (focused === event.target) { focused = null; if (hovering) show(hovering); else hide(); } }
     function down(event) {
       if (event.pointerType !== "touch") return;
@@ -83,12 +97,18 @@ export function IconHints() {
     function up() { clearTimeout(touchTimer); }
     function move(event) { if (event.pointerType === "touch") clearTimeout(touchTimer); }
     function click(event) {
-      if (longPressed?.contains(event.target)) { event.preventDefault(); event.stopImmediatePropagation(); }
+      const wasLongPress = longPressed?.contains(event.target);
+      if (wasLongPress) { event.preventDefault(); event.stopImmediatePropagation(); }
       longPressed = null;
+      if (!wasLongPress) dismiss();
     }
     function contextMenu(event) { if (longPressed?.contains(event.target)) event.preventDefault(); }
-    function key(event) { if (event.key === "Escape") { hovering = null; focused = null; hide(); } }
-    function dismiss() { clearTimeout(touchTimer); hide(); }
+    function key(event) { if (event.key === "Escape") dismiss(); }
+    function dismiss() { clearTimeout(touchTimer); hovering = null; focused = null; hide(); }
+    function visibility() { if (document.hidden) dismiss(); }
+    // Removing a React subtree need not dispatch pointerout or focusout.
+    const observer = new MutationObserver(() => { if (current && !current.isConnected) dismiss(); });
+    observer.observe(document.body, { childList: true, subtree: true });
     document.addEventListener("pointerover", over, true);
     document.addEventListener("pointerout", out, true);
     document.addEventListener("focusin", focus, true);
@@ -101,8 +121,11 @@ export function IconHints() {
     document.addEventListener("click", click, true);
     document.addEventListener("contextmenu", contextMenu, true);
     document.addEventListener("scroll", dismiss, true);
+    document.addEventListener("visibilitychange", visibility);
+    window.addEventListener("blur", dismiss);
     window.addEventListener("resize", dismiss);
     return () => {
+      observer.disconnect();
       dismiss();
       document.removeEventListener("pointerover", over, true);
       document.removeEventListener("pointerout", out, true);
@@ -116,6 +139,8 @@ export function IconHints() {
       document.removeEventListener("click", click, true);
       document.removeEventListener("contextmenu", contextMenu, true);
       document.removeEventListener("scroll", dismiss, true);
+      document.removeEventListener("visibilitychange", visibility);
+      window.removeEventListener("blur", dismiss);
       window.removeEventListener("resize", dismiss);
       hint.remove();
     };

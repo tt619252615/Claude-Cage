@@ -8,7 +8,12 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+
+	"github.com/Lee-xeo/Claude-Cage/internal/durable"
+	"github.com/Lee-xeo/Claude-Cage/shared/processid"
 )
+
+func processStartToken(pid int) string { return processid.StartToken(pid) }
 
 type runningProfile struct {
 	PID         int    `json:"pid"`
@@ -42,8 +47,17 @@ func (r runningProfile) alive() bool {
 func (c Config) Fingerprint() string {
 	c.ExitPolicy = c.ExitPolicy.Normalized()
 	b, _ := json.Marshal(c)
-	h := sha256.Sum256(b)
-	return hex.EncodeToString(h[:])
+	h := sha256.New()
+	h.Write(b)
+	if c.DNS != (DNSOptions{}) {
+		extra, _ := json.Marshal(dnsOptionsFile{FallbackURLs: c.DNS.FallbackURLs(), BootstrapURLs: c.DNS.BootstrapURLs(), PublicFallback: c.DNS.PublicFallback})
+		h.Write([]byte{'\n'})
+		h.Write(extra)
+	}
+	if c.TLSClientHelloSplit {
+		h.Write([]byte("\ntls_client_hello_split=1"))
+	}
+	return hex.EncodeToString(h.Sum(nil))
 }
 
 func (c Config) RecordRunning(state, name string) error {
@@ -64,36 +78,83 @@ func (c Config) RecordRunningAt(dir string) error {
 		return err
 	}
 	defer os.Remove(f.Name())
-	if _, err = f.Write(b); err != nil {
+	if _, err = f.Write(b); err == nil {
+		// Flush before the rename: after a power loss the record is either
+		// the previous one or complete, never an empty file.
+		err = f.Sync()
+	}
+	if err != nil {
 		f.Close()
 		return err
 	}
 	if err = f.Close(); err != nil {
 		return err
 	}
-	return os.Rename(f.Name(), filepath.Join(dir, "cage-running.json"))
+	if err = os.Rename(f.Name(), filepath.Join(dir, "cage-running.json")); err != nil {
+		return err
+	}
+	return durable.SyncDir(dir)
+}
+
+// RunningRecordPaths enumerates possible instance records in a literal
+// directory. Glob interprets brackets in profile names and hides read errors,
+// either of which can make a running environment appear stopped.
+func RunningRecordPaths(root string) ([]string, error) {
+	dir, err := os.Open(root)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	defer dir.Close()
+	// On Windows ReadDir on a regular file can look like an empty listing.
+	info, err := dir.Stat()
+	if err != nil {
+		return nil, err
+	}
+	if !info.IsDir() {
+		return nil, errors.New("环境运行状态目录无效")
+	}
+	entries, err := dir.ReadDir(-1)
+	if err != nil {
+		return nil, err
+	}
+	var paths []string
+	for _, entry := range entries {
+		if entry.IsDir() || entry.Type()&os.ModeSymlink != 0 {
+			paths = append(paths, filepath.Join(root, entry.Name(), "cage-running.json"))
+		}
+	}
+	return paths, nil
 }
 
 // CheckRunning prevents a profile edit from silently leaving a running VM on
 // its previous proxy or locale. Stopping and listing remain possible.
 func (c Config) CheckRunning(state string) error {
-	files, err := filepath.Glob(filepath.Join(state, "lima", "*", "cage-running.json"))
+	files, err := RunningRecordPaths(filepath.Join(state, "lima"))
 	if err != nil {
 		return err
 	}
-	containerRecords, err := filepath.Glob(filepath.Join(state, "container", "*", "cage-running.json"))
+	containerRecords, err := RunningRecordPaths(filepath.Join(state, "container"))
 	if err != nil {
 		return err
 	}
 	files = append(files, containerRecords...)
 	for _, file := range files {
 		b, err := os.ReadFile(file)
+		if errors.Is(err, os.ErrNotExist) {
+			continue // The owner stopped since the listing.
+		}
 		if err != nil {
 			return err
 		}
 		var r runningProfile
 		if json.Unmarshal(b, &r) != nil {
-			return errors.New("invalid running cage profile record")
+			// Records are replaced whole, so only a crash or power loss before
+			// this version flushed them leaves an unreadable one. No running
+			// owner corresponds to it; the next start replaces it.
+			continue
 		}
 		if r.alive() && r.Fingerprint != c.Fingerprint() {
 			return fmt.Errorf("cage configuration changed while a VM is running; run cage stop before restarting")

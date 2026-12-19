@@ -142,16 +142,11 @@ func lanHandler(c config, allowed []netip.Prefix, backend *url.URL, translator h
 	proxy := &httputil.ReverseProxy{
 		Rewrite: func(r *httputil.ProxyRequest) {
 			r.SetURL(backend)
-			if r.In.URL.Path == terminalBundlePath {
-				r.Out.Header.Del("If-None-Match")
-				r.Out.Header.Del("If-Modified-Since")
-				r.Out.Header.Del("Range")
-			}
 			r.Out.Host = "localhost:17777"
 			if r.In.Header.Get("Origin") != "" {
 				r.Out.Header.Set("Origin", backendOrigin)
 			}
-			if r.In.URL.Path == "/" || r.In.URL.Path == "/index.html" || r.In.URL.Path == terminalBundlePath {
+			if r.In.URL.Path == "/" || r.In.URL.Path == "/index.html" {
 				r.Out.Header.Set("Accept-Encoding", "identity")
 			}
 		},
@@ -177,9 +172,6 @@ func lanHandler(c config, allowed []netip.Prefix, backend *url.URL, translator h
 			if location, err := r.Location(); err == nil && location.Scheme+"://"+location.Host == backendOrigin {
 				location.Scheme, location.Host = "https", c.Listen
 				r.Header.Set("Location", location.String())
-			}
-			if r.Request.URL.Path == terminalBundlePath {
-				return patchTerminalBundle(r)
 			}
 			herdr.decorate(r)
 			return injectTerminalPaste(r)
@@ -223,7 +215,7 @@ func lanHandler(c config, allowed []netip.Prefix, backend *url.URL, translator h
 			return
 		}
 		p := path.Clean("/" + strings.TrimPrefix(r.URL.Path, "/"))
-		if p == "/api/launch" || p == "/api/handoff" || p == "/api/desktop-owner" || p == "/api/desktop-local" || strings.HasPrefix(p, "/api/desktop-local/") {
+		if p == "/api/launch" || p == "/api/handoff" || p == "/api/desktop-owner" || p == "/api/client/trusted-login" || p == "/api/desktop-local" || strings.HasPrefix(p, "/api/desktop-local/") {
 			http.Error(w, "Local launcher route", http.StatusForbidden)
 			return
 		}
@@ -242,6 +234,8 @@ func lanHandler(c config, allowed []netip.Prefix, backend *url.URL, translator h
 		var asset []byte
 		var contentType string
 		switch r.URL.Path {
+		case thorScriptPath:
+			asset, contentType = thorScript, "text/javascript; charset=utf-8"
 		case terminalPastePath:
 			asset, contentType = terminalPasteJS, "text/javascript; charset=utf-8"
 		case webTranslationScriptPath:
@@ -311,7 +305,7 @@ func injectTerminalPaste(r *http.Response) error {
 		return fmt.Errorf("unexpected workbench HTML document")
 	}
 	// Load before Cage's module so the capture handler runs before xterm's keys.
-	script := `<script src="` + terminalPastePath + `"></script><script src="` + webTranslationScriptPath + `"></script><link rel="stylesheet" href="` + webTranslationStylePath + `">`
+	script := `<script src="` + thorScriptPath + `"></script><script src="` + terminalPastePath + `"></script><script src="` + webTranslationScriptPath + `"></script><link rel="stylesheet" href="` + webTranslationStylePath + `">`
 	html := strings.Replace(string(body), "<head>", "<head>"+script+`<link rel="stylesheet" href="`+herdrStylePath+`"><link rel="stylesheet" href="`+galleryStylePath+`">`, 1)
 	r.Body = io.NopCloser(strings.NewReader(html))
 	r.ContentLength = int64(len(html))

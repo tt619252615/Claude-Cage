@@ -1,9 +1,10 @@
 function cageHerdrView(terminal, fitAddon, host, socket, id, replayingHistory, refit) {
+  host.cageHerdrView?.dispose();
   const view = { id, active: false };
   // A reconnect can reuse this host before the previous socket finishes closing.
   host.cageHerdrView = view;
   host.removeAttribute("data-cage-herdr");
-  const originalFit = fitAddon.fit.bind(fitAddon);
+  const originalFit = fitAddon.fit;
   const send = socket.send.bind(socket);
   let metadataReady = false;
   let preferredSize = terminal.options.fontSize;
@@ -25,7 +26,7 @@ function cageHerdrView(terminal, fitAddon, host, socket, id, replayingHistory, r
     send(message);
   };
   fitAddon.fit = () => {
-    if (!view.active) return originalFit();
+    if (!view.active) return originalFit.call(fitAddon);
     if (!host.clientWidth || !host.clientHeight) return;
     if (terminal.options.fontSize !== scaledSize) preferredSize = terminal.options.fontSize;
     queueLayout();
@@ -141,7 +142,12 @@ function cageHerdrView(terminal, fitAddon, host, socket, id, replayingHistory, r
   view.historyFinished = async () => {
     const identity = replayedMarker;
     replayedMarker = undefined;
-    if (view.active || !identity) return;
+    if (view.active) {
+      if (terminal.buffer.active.type !== "alternate") terminal.write("\x1b[?1049h\x1b[?7l\x1b[?1004h\x1b[?2004h");
+      fetch(endpoint, { method: "POST" }).catch(() => {});
+      return;
+    }
+    if (!identity) return;
     const current = ++generation;
     if (!(await register(identity, current)) || current !== generation || socket.readyState !== WebSocket.OPEN) return;
     marker = identity.token;
@@ -180,8 +186,11 @@ function cageHerdrView(terminal, fitAddon, host, socket, id, replayingHistory, r
     }
     return true;
   });
-  socket.addEventListener("close", () => {
+  view.dispose = () => {
+    socket.removeEventListener("close", view.dispose);
     if (host.cageHerdrView === view) {
+      setActive(false);
+      fitAddon.fit = originalFit;
       host.removeAttribute("data-cage-herdr");
       delete host.cageHerdrView;
     }
@@ -192,6 +201,7 @@ function cageHerdrView(terminal, fitAddon, host, socket, id, replayingHistory, r
     document.removeEventListener("visibilitychange", visibilityChanged);
     window.removeEventListener("focus", visibilityChanged);
     handler.dispose();
-  }, { once: true });
+  };
+  socket.addEventListener("close", view.dispose, { once: true });
   return view;
 }

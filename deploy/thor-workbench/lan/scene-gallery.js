@@ -6,21 +6,21 @@ function pickContrastingScene(pool, previous) {
 
 // Mounted once in Cage's sidebar. The preview never writes to the appearance store.
 function CageSceneGallery() {
-  const h = B.createElement;
-  const { theme, loading, saving, update, retry, rotation } = ur();
-  const [selected, select] = B.useState(null);
-  const [character, setCharacter] = B.useState("");
-  const [draft, setDraft] = B.useState(null);
-  const [showActions, setShowActions] = B.useState(false);
-  const [failed, setFailed] = B.useState(false);
-  const dialog = B.useRef(null);
-  const trigger = B.useRef(null);
-  const hero = B.useRef(null);
-  const portrait = B.useRef(null);
-  const scenes = Vn.filter(item => item.id.startsWith("herdr-"));
+  const h = React.createElement;
+  const { theme, loading, saving, update, retry, rotation } = useAppearance();
+  const [selected, select] = React.useState(null);
+  const [character, setCharacter] = React.useState("");
+  const [draft, setDraft] = React.useState(null);
+  const [showActions, setShowActions] = React.useState(false);
+  const [failed, setFailed] = React.useState(false);
+  const dialog = React.useRef(null);
+  const trigger = React.useRef(null);
+  const hero = React.useRef(null);
+  const portrait = React.useRef(null);
+  const scenes = themeCatalog.filter(item => item.id.startsWith("herdr-"));
   const active = scenes.find(item => item.id === theme.preset);
   const preview = scenes.find(item => item.id === selected) || active;
-  B.useLayoutEffect(() => {
+  React.useLayoutEffect(() => {
     const panel = dialog.current;
     if (!panel) return;
     const opening = !panel.open;
@@ -36,7 +36,7 @@ function CageSceneGallery() {
   }, [selected, character, draft?.enabled]);
 
   const options = draft || rotation?.config;
-  B.useLayoutEffect(() => {
+  React.useLayoutEffect(() => {
     if (!hero.current || !selected) return;
     const live = cageLivePortrait(hero.current, selected, options?.motion);
     portrait.current = live;
@@ -92,7 +92,7 @@ function CageSceneGallery() {
   async function apply() {
     if (saving || loading) return;
     const ok = unchanged ? (!failed || await retry()) : await update(current => ({
-      ...current, darkTheme: Kn(current.darkTheme, "dark", preview.id),
+      ...current, darkTheme: applyThemePreset(current.darkTheme, "dark", preview.id),
     }));
     setFailed(!ok);
     if (!ok) return;
@@ -157,7 +157,7 @@ function CageSceneGallery() {
   function surprise() {
     if (available.length) select(pickContrastingScene(available, preview).id);
   }
-  return h(B.Fragment, null,
+  return h(React.Fragment, null,
     h(CageAgentSummary),
     h("button", {
       type: "button", ref: trigger, className: "cage-scene-trigger",

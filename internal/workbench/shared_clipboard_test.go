@@ -4,6 +4,7 @@ import (
 	"archive/tar"
 	"bytes"
 	"compress/zlib"
+	"context"
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
@@ -11,15 +12,19 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/gorilla/websocket"
-	"github.com/sylvinus/agent-vm/internal/cage"
-	"github.com/sylvinus/agent-vm/internal/clipboardfiles"
-	"github.com/sylvinus/agent-vm/internal/guestos"
+
+	"github.com/Lee-xeo/Claude-Cage/internal/cage"
+	"github.com/Lee-xeo/Claude-Cage/internal/clipboardfiles"
+	"github.com/Lee-xeo/Claude-Cage/internal/desktopclient"
 )
 
 func TestLinuxClipboardCommandFitsWindowsProcessLimit(t *testing.T) {
@@ -59,10 +64,131 @@ func TestLinuxClipboardCommandFitsWindowsProcessLimit(t *testing.T) {
 	}
 }
 
+func TestDesktopClipboardCommandIsScopedAndValidatesID(t *testing.T) {
+	s := testServer(t)
+	id := strings.Repeat("a", 24)
+	cmd, _, err := s.clipboardCommand(t.Context(), "stream", clipboardFileSelection{DesktopID: id})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.HasSuffix(cmd.Args[len(cmd.Args)-1], " --desktop "+id) {
+		t.Fatal("desktop clipboard did not select the requested instance")
+	}
+	importCmd, _, err := s.clipboardCommand(t.Context(), "import", clipboardFileSelection{Session: "sess-1", DesktopID: id})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.HasSuffix(importCmd.Args[len(importCmd.Args)-1], " --import --session sess-1 --desktop "+id) {
+		t.Fatalf("desktop clipboard import missing scoped flags: %s", importCmd.Args[len(importCmd.Args)-1])
+	}
+	exportCmd, _, err := s.clipboardCommand(t.Context(), "export", clipboardFileSelection{User: "cage", Paths: []string{"/tmp/a.txt"}, DesktopID: id})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.HasSuffix(exportCmd.Args[len(exportCmd.Args)-1], " --export-user cage --paths-stdin --desktop "+id) {
+		t.Fatalf("desktop clipboard export missing scoped flags: %s", exportCmd.Args[len(exportCmd.Args)-1])
+	}
+	for _, invalid := range []string{"default", "../other", id + ";echo bad"} {
+		for _, op := range []string{"stream", "import", "export"} {
+			if _, _, err := s.clipboardCommand(t.Context(), op, clipboardFileSelection{User: "cage", DesktopID: invalid}); err == nil {
+				t.Fatalf("accepted invalid instance %q for %s", invalid, op)
+			}
+		}
+	}
+	// File selections are scoped by DesktopID so identical paths in separate PrivateTmp namespaces do not collide.
+	defaultSel := s.registerClipboardFiles([]string{"/tmp/shared.txt"}, "cage")
+	desktopSel := s.registerClipboardFiles([]string{"/tmp/shared.txt"}, "cage", id)
+	if defaultSel == desktopSel {
+		t.Fatal("file selection collided across default and isolated desktop instances")
+	}
+	if got := s.clipboardFileSelection(desktopSel); got.DesktopID != id {
+		t.Fatalf("desktop file selection lost DesktopID: %+v", got)
+	}
+}
+
+func TestClipboardSlotHandoffAcrossDesktopTargets(t *testing.T) {
+	s := testServer(t)
+	s.ready = true
+	ctx1, _, release1, ok := s.acquireClipboardSlot(t.Context(), "")
+	if !ok {
+		t.Fatal("expected initial default clipboard slot")
+	}
+	// Duplicate connection for the same target is rejected with conflict.
+	if _, _, _, dup := s.acquireClipboardSlot(t.Context(), ""); dup {
+		t.Fatal("duplicate default clipboard slot should be rejected")
+	}
+	// Switching to an account Desktop supersedes the outgoing default slot,
+	// once the outgoing connection has finished closing.
+	id := strings.Repeat("a", 24)
+	var closed atomic.Bool
+	go func() {
+		<-ctx1.Done()
+		time.Sleep(200 * time.Millisecond)
+		closed.Store(true)
+		release1()
+	}()
+	ctx2, _, release2, ok := s.acquireClipboardSlot(t.Context(), id)
+	if !ok {
+		t.Fatal("expected account desktop clipboard slot to supersede default slot")
+	}
+	defer release2()
+	if !closed.Load() {
+		t.Fatal("the new connection got the slot before the outgoing one had closed")
+	}
+	if ctx2.Err() != nil {
+		t.Fatalf("new slot context cancelled unexpectedly: %v", ctx2.Err())
+	}
+}
+
+// An ended clipboard connection closes the helper's stdin and lets it
+// finish, so SSH closes its guest connection itself; only a helper that
+// does not exit is killed, after the grace period.
+func TestClipboardStopLetsTheHelperExitBeforeKilling(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("uses a POSIX shell as the helper")
+	}
+	start := func(script string) (*exec.Cmd, func()) {
+		ctx, cancel := context.WithCancel(t.Context())
+		cmd := exec.CommandContext(ctx, "/bin/sh", "-c", script)
+		in, err := cmd.StdinPipe()
+		if err != nil {
+			t.Fatal(err)
+		}
+		stopClipboardGently(cmd, in)
+		if err := cmd.Start(); err != nil {
+			t.Fatal(err)
+		}
+		return cmd, cancel
+	}
+	marker := filepath.Join(t.TempDir(), "finished")
+	// Like the helper: wait for stdin's EOF, then take a moment to clean up.
+	cmd, cancel := start("cat >/dev/null; sleep 0.3; echo done >" + marker)
+	cancel()
+	_ = cmd.Wait()
+	if _, err := os.Stat(marker); err != nil {
+		t.Fatalf("the helper was stopped before it finished on its own: %v", err)
+	}
+	if !cmd.ProcessState.Exited() || cmd.ProcessState.ExitCode() != 0 {
+		t.Fatalf("the helper did not exit on its own: %v", cmd.ProcessState)
+	}
+
+	// A helper that ignores the EOF still ends, killed after the grace period.
+	cmd, cancel = start("exec sleep 30")
+	began := time.Now()
+	cancel()
+	_ = cmd.Wait()
+	if elapsed := time.Since(began); elapsed < clipboardExitGrace || elapsed > clipboardExitGrace+3*time.Second {
+		t.Fatalf("a helper ignoring EOF ended after %v, want about %v", elapsed, clipboardExitGrace)
+	}
+	if cmd.ProcessState.Exited() {
+		t.Fatalf("a helper ignoring EOF exited on its own: %v", cmd.ProcessState)
+	}
+}
+
 func TestClipboardFileReleaseWaitsForArchiveReader(t *testing.T) {
 	s := testServer(t)
 	var released [][]string
-	s.clipboardRelease = func(paths []string) { released = append(released, append([]string(nil), paths...)) }
+	s.clipboardSelections.setRelease(func(paths []string) { released = append(released, append([]string(nil), paths...)) })
 	id := s.registerClipboardFiles([]string{"/created/fixture"}, "guest")
 	selection, finish := s.acquireClipboardFiles(id)
 	if len(selection.Paths) != 1 {
@@ -91,25 +217,6 @@ func TestClipboardFileReleaseSupportsLegacyAgents(t *testing.T) {
 	}
 }
 
-func TestClipboardCopyRejectsMissingRevisionAndInvalidPhaseBeforeGuestAccess(t *testing.T) {
-	s := testServer(t)
-	s.macosGuest = &guestos.MacOSProfile{Instance: "mac", User: "guestdev"}
-	for _, body := range []string{
-		`{"phase":"unknown"}`,
-		`{"phase":"read","session":"gui-a"}`,
-		`{"phase":"read","session":"gui-a","revision":-1}`,
-		`{"phase":"read","session":"","revision":1}`,
-	} {
-		response := httptest.NewRecorder()
-		request := httptest.NewRequest(http.MethodPost, "/api/clipboard/copy", strings.NewReader(body))
-		request.Header.Set("Content-Type", "application/json")
-		s.clipboardCopy(response, request)
-		if response.Code != http.StatusBadRequest {
-			t.Fatalf("invalid copy request reached the guest: %d", response.Code)
-		}
-	}
-}
-
 func TestClipboardReceiveRequiresProducerCompletion(t *testing.T) {
 	root := t.TempDir()
 	path := filepath.Join(root, "content")
@@ -117,26 +224,34 @@ func TestClipboardReceiveRequiresProducerCompletion(t *testing.T) {
 		t.Fatal(err)
 	}
 	var archive bytes.Buffer
-	if err := writeClipboardArchive(&archive, []string{path}); err != nil {
+	if err := desktopclient.WriteClipboardArchive(&archive, []string{path}); err != nil {
 		t.Fatal(err)
 	}
 	for _, status := range []string{"ok", "failed", ""} {
 		t.Run(status, func(t *testing.T) {
 			temp := t.TempDir()
-			t.Setenv("TMPDIR", temp)
 			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				w.Header().Set("Content-Type", "application/x-tar")
 				w.Header().Set("Trailer", "X-Cage-Clipboard-Status")
 				_, _ = w.Write(archive.Bytes())
 				w.Header().Set("X-Cage-Clipboard-Status", status)
 			}))
 			defer server.Close()
-			response, err := server.Client().Get(server.URL)
-			if err != nil {
-				t.Fatal(err)
+			s := testServer(t)
+			s.remote = desktopclient.NewDesktopGateway(s.profile, &gatewayLocalFixture{endpoint: server})
+			t.Cleanup(s.remote.Close)
+			generation := chooseLocal(t, s.remote.Desktop, s.remote.Desktop.Context().ConnectionID)
+			if got := gatewayRequest(s, "/api/status", generation); got.Code != http.StatusBadGateway {
+				t.Fatal("unrelated archive reached workbench")
+			}
+			response := gatewayRequest(s, "/api/clipboard/files/"+testBrowserFileID, generation).Result()
+			if response.StatusCode != http.StatusOK {
+				t.Fatalf("gateway refused clipboard: %v", response.StatusCode)
 			}
 			defer response.Body.Close()
+			t.Setenv("TMPDIR", temp)
 			cache := clipboardfiles.CacheStore{Directory: filepath.Join(t.TempDir(), "records")}
-			selection, err := receiveClipboardArchive(response, cache)
+			selection, err := desktopclient.ReceiveClipboardArchive(response, cache)
 			paths := selection.Paths
 			if status == "ok" {
 				if err != nil || len(paths) != 1 {
@@ -161,7 +276,7 @@ func TestClipboardReceiveRequiresProducerCompletion(t *testing.T) {
 	// Losing the connection before all file bytes arrive must not create a file.
 	response := &http.Response{Body: io.NopCloser(bytes.NewReader(archive.Bytes()[:520])), Trailer: http.Header{"X-Cage-Clipboard-Status": {"ok"}}}
 	cache := clipboardfiles.CacheStore{Directory: filepath.Join(t.TempDir(), "records")}
-	if selection, err := receiveClipboardArchive(response, cache); err == nil || len(selection.Paths) != 0 {
+	if selection, err := desktopclient.ReceiveClipboardArchive(response, cache); err == nil || len(selection.Paths) != 0 {
 		t.Fatal("truncated archive succeeded")
 	}
 }
@@ -180,7 +295,7 @@ func TestSharedClipboardArchivePreservesFilesFoldersAndBytes(t *testing.T) {
 		t.Fatal(err)
 	}
 	var wire bytes.Buffer
-	if err := writeClipboardArchive(&wire, []string{folder, filepath.Join(root, "blank.txt")}); err != nil {
+	if err := desktopclient.WriteClipboardArchive(&wire, []string{folder, filepath.Join(root, "blank.txt")}); err != nil {
 		t.Fatal(err)
 	}
 	paths, err := readClipboardArchive(&wire)
@@ -277,7 +392,7 @@ func TestSharedClipboardGuestWebSocketAndFileStream(t *testing.T) {
 		t.Fatal(err)
 	}
 	var archive bytes.Buffer
-	if err := writeClipboardArchive(&archive, []string{folder}); err != nil {
+	if err := desktopclient.WriteClipboardArchive(&archive, []string{folder}); err != nil {
 		t.Fatal(err)
 	}
 	request, _ := http.NewRequest("POST", s.origin+"/api/clipboard/files", &archive)
@@ -329,7 +444,7 @@ func TestSharedClipboardArchiveRejectsTraversalAndLinks(t *testing.T) {
 		{Name: "../escape", Typeflag: tar.TypeReg}, {Name: "/absolute", Typeflag: tar.TypeReg},
 		{Name: "folder/../escape", Typeflag: tar.TypeReg}, {Name: "file:stream", Typeflag: tar.TypeReg},
 		{Name: "link", Typeflag: tar.TypeSymlink, Linkname: "/secret"}, {Name: "hard", Typeflag: tar.TypeLink, Linkname: "other"},
-		{Name: "large", Typeflag: tar.TypeReg, Size: browserFileLimit + 1},
+		{Name: "large", Typeflag: tar.TypeReg, Size: desktopclient.BrowserFileLimit + 1},
 	} {
 		t.Run(header.Name, func(t *testing.T) {
 			var wire bytes.Buffer
@@ -354,7 +469,40 @@ func TestSharedClipboardArchiveRejectsSelectedSymlinks(t *testing.T) {
 		t.Skip(err)
 	}
 	var wire bytes.Buffer
-	if err := writeClipboardArchive(&wire, []string{filepath.Join(root, "link")}); err == nil {
+	if err := desktopclient.WriteClipboardArchive(&wire, []string{filepath.Join(root, "link")}); err == nil {
 		t.Fatal("selected symlink accepted")
+	}
+}
+
+// The selections need no Server.
+func TestClipboardSelectionsKeepOneReferencePerCopyAndReleaseOnce(t *testing.T) {
+	var selections clipboardSelections
+	var released [][]string
+	selections.setRelease(func(paths []string) { released = append(released, paths) })
+
+	first := selections.register([]string{"/a", "/b"}, "guest", "")
+	if again := selections.register([]string{"/a", "/b"}, "guest", ""); again != first {
+		t.Fatal("the same copy got a second reference")
+	}
+	if other := selections.register([]string{"/a", "/b"}, "guest", "desktop-1"); other == first {
+		t.Fatal("another desktop shares the reference")
+	}
+	// A reader keeps a retired selection alive; the guest hears once.
+	_, done := selections.acquire(first)
+	selections.retire(first)
+	if len(selections.selection(first).Paths) != 0 || len(released) != 0 {
+		t.Fatal("retiring interrupted a reader or released early")
+	}
+	done()
+	selections.retire(first)
+	if len(released) != 1 || len(released[0]) != 2 {
+		t.Fatalf("released = %v", released)
+	}
+	// Later selections are told the way that is current when they are made.
+	selections.setRelease(nil)
+	silent := selections.register([]string{"/c"}, "guest", "")
+	selections.clear()
+	if len(released) != 2 || len(selections.selection(silent).Paths) != 0 {
+		t.Fatalf("clear: released = %v", released)
 	}
 }

@@ -1,3 +1,5 @@
+//go:build !cage_cloud
+
 package cli
 
 import (
@@ -15,10 +17,10 @@ import (
 	"strings"
 	"syscall"
 
-	"github.com/sylvinus/agent-vm/internal/paths"
-	"github.com/sylvinus/agent-vm/internal/state"
-	"github.com/sylvinus/agent-vm/internal/version"
-	"github.com/sylvinus/agent-vm/internal/vmname"
+	"github.com/Lee-xeo/Claude-Cage/internal/paths"
+	"github.com/Lee-xeo/Claude-Cage/internal/state"
+	"github.com/Lee-xeo/Claude-Cage/internal/version"
+	"github.com/Lee-xeo/Claude-Cage/internal/vmname"
 )
 
 // `install` puts agent-vm on the PATH: a link to this executable in
@@ -49,15 +51,6 @@ func binLink() (string, error) {
 		return "", errors.New("cannot find your home folder: set AGENT_VM_BIN_DIR to the folder to install in")
 	}
 	return filepath.Join(home, ".local", "bin", binName()), nil
-}
-
-// self is this executable, links resolved.
-func self() (string, error) {
-	exe, err := os.Executable()
-	if err != nil {
-		return "", err
-	}
-	return filepath.EvalSymlinks(exe)
 }
 
 // ours reports whether link is what install puts there for exe: a link to

@@ -14,7 +14,22 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/Lee-xeo/Claude-Cage/internal/host"
 )
+
+// writeRecord writes a log file the way the store keeps its own: private to
+// the user. Windows grants inherited access to a plain os.WriteFile, which
+// the store rightly refuses to read.
+func writeRecord(t *testing.T, path string, data []byte) {
+	t.Helper()
+	if err := os.WriteFile(path, data, 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := host.ProtectFile(path); err != nil {
+		t.Fatal(err)
+	}
+}
 
 func readEvents(t *testing.T, s *Store) []Event {
 	t.Helper()
@@ -67,6 +82,25 @@ func TestStreamRedactsSplitSecretsAndPrivateKeys(t *testing.T) {
 	events := readEvents(t, s)
 	if events[len(events)-1].Message != "next line" {
 		t.Fatal("overlong line lost framing")
+	}
+}
+func TestStreamKeepsOutputAfterNonKeyPEMBanner(t *testing.T) {
+	s := New(t.TempDir())
+	w := s.Stream("vm-hostagent", "info")
+	// cloud-init prints this banner and the stream may end before its END line.
+	_, _ = w.Write([]byte("-----BEGIN SSH HOST KEY FINGERPRINTS-----\n256 SHA256:fingerprint root@host (ED25519)\nCAGE_SETUP_PROGRESS tools\n-----BEGIN RSA PRIVATE KEY-----\nkey-material\n-----END RSA PRIVATE KEY-----\nsetup failed\n"))
+	_ = w.Close()
+	var all string
+	for _, e := range readEvents(t, s) {
+		all += e.Message + "\n"
+	}
+	if strings.Contains(all, "key-material") {
+		t.Fatalf("private key leaked: %s", all)
+	}
+	for _, line := range []string{"CAGE_SETUP_PROGRESS tools", "setup failed"} {
+		if !strings.Contains(all, line) {
+			t.Fatalf("output after the banner lost %q: %s", line, all)
+		}
 	}
 }
 func TestConcurrentRotationCapacityAndRetention(t *testing.T) {
@@ -184,7 +218,7 @@ func TestGuestRunnerSharesRedactionAndExitStatus(t *testing.T) {
 	t.Setenv("UV_CACHE_DIR", t.TempDir())
 	script := filepath.Join(t.TempDir(), "runner.py")
 	_ = os.WriteFile(script, []byte(GuestRunner()), 0600)
-	cmd := exec.Command("uv", "run", "--no-project", "python", script, "/bin/sh", "-c", `printf 'Cookie: one=first-secret; two=second-secret\nhttps://user:pass@example.com/secret\nsafe-line\n'; exit 7`)
+	cmd := exec.Command("uv", "run", "--no-project", "python", script, "/bin/sh", "-c", `printf 'Cookie: one=first-secret; two=second-secret\nhttps://user:pass@example.com/secret\nsafe-line\n-----BEGIN SSH HOST KEY FINGERPRINTS-----\nafter-fingerprints\n-----BEGIN OPENSSH PRIVATE KEY-----\nkey-material\n-----END OPENSSH PRIVATE KEY-----\nafter-key\n'; exit 7`)
 	out, err := cmd.CombinedOutput()
 	var exit *exec.ExitError
 	if err == nil {
@@ -195,8 +229,13 @@ func TestGuestRunnerSharesRedactionAndExitStatus(t *testing.T) {
 	if strings.Contains(string(out), "first-secret") || strings.Contains(string(out), "second-secret") || strings.Contains(string(out), "example.com") {
 		t.Fatalf("guest leaked: %s", out)
 	}
-	if !strings.Contains(string(out), "safe-line") {
-		t.Fatalf("guest output missing: %s", out)
+	if strings.Contains(string(out), "key-material") {
+		t.Fatalf("guest leaked private key: %s", out)
+	}
+	for _, line := range []string{"safe-line", "after-fingerprints", "after-key"} {
+		if !strings.Contains(string(out), line) {
+			t.Fatalf("guest output missing %q: %s", line, out)
+		}
 	}
 }
 func TestLegacyImportBoundsAndRemovesOldLogs(t *testing.T) {
@@ -232,18 +271,20 @@ func TestConcurrentProcessesShareOneLog(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	var output [3]bytes.Buffer
 	var workers []*exec.Cmd
-	for i := 0; i < 3; i++ {
+	for i := range output {
 		cmd := exec.Command(exe, "-test.run=^TestConcurrentProcessesShareOneLog$")
 		cmd.Env = append(os.Environ(), flag+"="+profile)
+		cmd.Stdout, cmd.Stderr = &output[i], &output[i]
 		if err := cmd.Start(); err != nil {
 			t.Fatal(err)
 		}
 		workers = append(workers, cmd)
 	}
-	for _, cmd := range workers {
+	for i, cmd := range workers {
 		if err := cmd.Wait(); err != nil {
-			t.Fatal(err)
+			t.Errorf("log writer %d: %v\n%s", i, err, output[i].Bytes())
 		}
 	}
 	if events := readEvents(t, New(profile)); len(events) != 60 {
@@ -268,5 +309,70 @@ func TestCrossDayRotatesSmallActiveFile(t *testing.T) {
 	}
 	if len(files) != 2 || len(readEvents(t, s)) != 2 {
 		t.Fatal("small active file did not rotate across days")
+	}
+}
+
+func TestRotatedBirthCacheFollowsFileChanges(t *testing.T) {
+	s := New(t.TempDir())
+	now := time.Now().UTC()
+	s.now = func() time.Time { return now }
+	if err := s.Record("info", "test", "seed"); err != nil {
+		t.Fatal(err)
+	}
+	rotated := filepath.Join(s.dir, "events-1-1.jsonl")
+	line := func(at time.Time) []byte {
+		return []byte(fmt.Sprintf("{\"time\":%q,\"level\":\"info\",\"source\":\"t\",\"message\":\"m\",\"pid\":1}\n", at.Format(time.RFC3339Nano)))
+	}
+	writeRecord(t, rotated, line(now.Add(-time.Hour)))
+	if err := s.Record("info", "test", "cached"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(rotated); err != nil {
+		t.Fatal("recent rotated log removed")
+	}
+	// A replaced file with an expired first record must not keep its cached age.
+	writeRecord(t, rotated, append(line(now.Add(-15*24*time.Hour)), line(now)...))
+	if err := s.Record("info", "test", "changed"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(rotated); !os.IsNotExist(err) {
+		t.Fatal("expired rotated log retained from a stale cache entry")
+	}
+}
+
+func TestEventsSinceUsesRecordTimestampsAcrossRotation(t *testing.T) {
+	s := New(t.TempDir())
+	s.fileBytes = 1 // Rotate on each subsequent record.
+	start := time.Now().UTC()
+	at := start.Add(-time.Millisecond)
+	s.now = func() time.Time { return at }
+	for _, message := range []string{"before", "at start", "after"} {
+		if err := s.Record("warn", "proxy", message); err != nil {
+			t.Fatal(err)
+		}
+		at = at.Add(time.Millisecond)
+	}
+	files, err := s.files()
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Linux can assign the same coarse mtime to all writes in one tick,
+	// even though the individual events have distinct wall-clock times.
+	tick := start.Add(-4 * time.Millisecond)
+	for _, file := range files {
+		if err := os.Chtimes(filepath.Join(s.dir, file.Name()), tick, tick); err != nil {
+			t.Fatal(err)
+		}
+	}
+	events, err := s.EventsSince(start, "proxy")
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := map[string]bool{}
+	for _, event := range events {
+		got[event.Message] = true
+	}
+	if len(events) != 2 || !got["at start"] || !got["after"] {
+		t.Fatalf("expected events from the boundary onward in rotated and active files, got %+v", events)
 	}
 }

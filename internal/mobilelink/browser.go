@@ -22,7 +22,9 @@ const bootstrapJS = `(async()=>{try {
  const token=location.hash.slice(1); history.replaceState(null,"",location.pathname);
  const res=await fetch("/link-session",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({token})});
  if (!res.ok) throw Error(); location.replace(destination);
-}catch{document.body.textContent="连接入口已失效，请使用本机新生成的入口。";}})();`
+}catch{document.body.textContent=document.documentElement.lang==="ru"
+ ? "Срок действия ссылки истёк. Откройте Cage заново."
+ : "连接入口已失效，请使用本机新生成的入口。";}})();`
 
 type Browser struct {
 	mu        sync.Mutex
@@ -61,9 +63,19 @@ func NewBrowser(origin, directory string, client OperationClient) (browser *Brow
 		root.Close()
 		return nil, "", errors.New("build directory must contain mobile.html")
 	}
+	b := &Browser{origin: u, root: root, api: operations(client.Do), cookie: randomToken()}
+	return b, b.IssueLaunchURL(), nil
+}
+
+// IssueLaunchURL replaces any outstanding entry for this browser. Only the
+// native owner may request one, never an HTTP caller or the remote peer.
+func (b *Browser) IssueLaunchURL() string {
 	token := randomToken()
-	b := &Browser{origin: u, root: root, api: operations(client.Do), launch: sha256.Sum256([]byte(token)), launchTTL: time.Now().Add(2 * time.Minute), cookie: randomToken()}
-	return b, origin + "/link-bootstrap#" + token, nil
+	b.mu.Lock()
+	b.launch = sha256.Sum256([]byte(token))
+	b.launchTTL = time.Now().Add(2 * time.Minute)
+	b.mu.Unlock()
+	return b.origin.String() + "/link-bootstrap#" + token
 }
 
 func (b *Browser) Close() error { return b.root.Close() }
@@ -82,6 +94,10 @@ func (b *Browser) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
 		case "/link-bootstrap":
 			w.Header().Set("Content-Type", "text/html; charset=utf-8")
+			if strings.HasSuffix(r.UserAgent(), " CageMobile/1 CageLocale/ru") {
+				_, _ = w.Write([]byte(`<!doctype html><html lang="ru"><meta charset="utf-8"><title>Cage</title><body>Подключение к Cage…<script src="/link-bootstrap.js"></script></body></html>`))
+				return
+			}
 			_, _ = w.Write([]byte(`<!doctype html><html lang="zh-CN"><meta charset="utf-8"><title>Cage</title><body>正在连接 Cage…<script src="/link-bootstrap.js"></script></body></html>`))
 			return
 		case "/link-bootstrap.js":

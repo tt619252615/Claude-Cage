@@ -1,4 +1,4 @@
-package appupdate
+package appupdate_test
 
 import (
 	"bytes"
@@ -8,8 +8,10 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/sylvinus/agent-vm/internal/cage"
-	"github.com/sylvinus/agent-vm/internal/diagnostics"
+	"github.com/Lee-xeo/Claude-Cage/internal/appupdate"
+	"github.com/Lee-xeo/Claude-Cage/internal/appupdate/managed"
+	"github.com/Lee-xeo/Claude-Cage/internal/cage"
+	"github.com/Lee-xeo/Claude-Cage/internal/diagnostics"
 )
 
 func TestUpdateCheckWaitsForProxyButDownloadReportsFailure(t *testing.T) {
@@ -25,11 +27,11 @@ func TestUpdateCheckWaitsForProxyButDownloadReportsFailure(t *testing.T) {
 				t.Fatal(err)
 			}
 			var output bytes.Buffer
-			code := Run(config, []string{operation}, &output)
-			var state State
+			code := managed.Updater().Run(config, []string{operation}, &output)
+			var state appupdate.State
 			decoder := json.NewDecoder(&output)
 			for {
-				var next State
+				var next appupdate.State
 				err := decoder.Decode(&next)
 				if err == io.EOF {
 					break

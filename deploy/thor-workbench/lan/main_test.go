@@ -46,6 +46,7 @@ func TestAccessBoundary(t *testing.T) {
 		{name: "handoff", path: "/api/handoff"},
 		{name: "desktop owner", path: "/api/desktop-owner"},
 		{name: "trusted login", path: "/api/desktop-local/trusted-login"},
+		{name: "client trusted login", path: "/api/client/trusted-login"},
 		{name: "normalized launcher", path: "/x/../api/launch"},
 		{name: "encoded launcher", path: "/api/%6caunch"},
 	} {

@@ -1,4 +1,5 @@
-import { isMac, terminalModifier } from "./platform.mjs";
+import { isMac, terminalModifier, shortcutKey } from "./platform.mjs";
+import { macTerminalEditingInput, terminalZoomAction } from "./workbench-shortcuts.mjs";
 import React, {
   useEffect,
   useRef,
@@ -10,6 +11,7 @@ import { useAppearance } from "./appearance";
 import { terminalTheme, systemCodeFont } from "./appearance-state.mjs";
 import { Terminal } from "../.generated/xterm.mjs";
 import { WebLinksAddon } from "@xterm/addon-web-links";
+import { signInHistoryHint } from "./backend-message.mjs";
 import { claudeLoginLink, isClaudeLoginLink } from "./terminal-login-link.mjs";
 import { FitAddon } from "@xterm/addon-fit";
 import RFB from "../.generated/novnc/core/rfb.js";
@@ -17,20 +19,23 @@ import { api, writeClipboard, nativeAvailable } from "./api";
 import { runtimeSocketURL } from "./client-context.mjs";
 import { readClipboardContent, transferFiles, hasFiles, imagePayload, prepareClipboardPaste, sendImage } from "./image-transfer";
 import { terminalClipboardText } from "./terminal-clipboard.mjs";
+import { openTerminalStream } from "./terminal-stream.mjs";
 import { sendFiles, shellFilePaths } from "./file-transfer";
 import { installRemoteInput } from "./remote-input";
+import { desktopInputChannel } from "./desktop-input-channel.mjs";
+import { desktopTextInput } from "./desktop-text-input.mjs";
 import { useWindowVisibility } from "./window-visibility";
-import { displayGeometry, displaySizeSync, watchPixelRatio } from "./remote-display.mjs";
-import { installLocalCursorFallback } from "./remote-cursor.mjs";
+import { followDisplaySize, limitDisplayHandshake } from "./remote-display.mjs";
 import { guestKeys } from "./guest-keys.mjs";
 import { RefreshCw, Clipboard, ArrowUpRight } from "lucide-react";
-import { SessionAccount } from "./session-account";
+import { PausedSession } from "./paused-session";
 import "@xterm/xterm/css/xterm.css";
+import { useTranslation, translate } from "./interface-language.mjs";
 
 const terminalAccountRequest = (path, options) => api("/cli" + path, options.body);
 
 export const RemoteView = forwardRef(function RemoteView(
-  { visible, focused = true, keyboard, guestPlatform = "linux", systemClipboard = true, tabId, copyScope = tabId, onStatus, onFallback, desktop = false, zoom = 1 },
+  { visible, retainWhileHidden = false, focused = true, keyboard, systemClipboard = true, tabId, copyScope = tabId, onStatus, onFallback, desktop = false, zoom = 1 },
   ref,
 ) {
   const windowVisible = useWindowVisibility();
@@ -40,36 +45,48 @@ export const RemoteView = forwardRef(function RemoteView(
     input = useRef(),
     current = useRef({ visible, keyboard, onStatus, onFallback }),
     displayResize = useRef();
-  current.current = { visible: screenVisible && focused, keyboard, guestPlatform, systemClipboard, tabId, onStatus, onFallback, zoom };
+  current.current = { visible: screenVisible && focused, keyboard, systemClipboard, tabId, onStatus, onFallback, zoom };
   const failures = useRef(0);
   const [connection, setConnection] = useState("connecting"),
     [attempt, setAttempt] = useState(0),
     [sizeError, setSizeError] = useState(false);
+  const [warm, setWarm] = useState(false);
+  const retain = retainWhileHidden && windowVisible && connection === "connected";
+  const streamWanted = screenVisible || (retain && warm);
+  useEffect(() => {
+    if (!retain) { setWarm(false); return; }
+    if (screenVisible) { setWarm(true); return; }
+    const timeout = setTimeout(() => setWarm(false), 2000);
+    return () => clearTimeout(timeout);
+  }, [retain, screenVisible]);
+  useEffect(() => {
+    if (!screenVisible || !focused) input.current?.deactivate();
+    if (rfb.current) rfb.current.viewOnly = !screenVisible;
+  }, [screenVisible, focused]);
   useEffect(() => { displayResize.current?.update(); }, [zoom]);
   useEffect(() => { input.current?.cancelCopy(); }, [copyScope]);
   useImperativeHandle(ref, () => ({
-    focus: () => rfb.current?.focus(),
+    focus: () => screenVisible && rfb.current?.focus(),
     edit: (action) =>
-      input.current?.focused()
+      screenVisible && input.current?.focused()
         ? input.current?.edit(action)
         : false,
-    copy: () => input.current?.copy(),
-    receiveCopy: (value) => input.current?.receiveCopy(value),
-    paste: () => input.current?.readAndPaste(),
-    pasteText: (text) => input.current?.paste(text),
+    copy: () => screenVisible && input.current?.copy(),
+    receiveCopy: (value) => screenVisible && input.current?.receiveCopy(value),
+    paste: () => screenVisible && input.current?.readAndPaste(),
+    pasteText: (text) => Boolean(screenVisible && input.current?.paste(text)),
     transfer: () =>
-      onFallback(input.current?.text() || "", "可在此使用本机复制、粘贴。"),
+      screenVisible && onFallback(input.current?.text() || "", "可在此使用本机复制、粘贴。"),
   }));
   useEffect(() => {
-    if (!screenVisible) return;
+    if (!streamWanted) return;
     const container = box.current;
     if (!container) return;
     let disposed = false,
       client,
-      resizeObserver,
-      unwatchDensity,
-      sizeSync,
+      sizing,
       keys,
+      clearHandshake,
       reconnectTimer;
     setConnection("connecting");
     setSizeError(false);
@@ -83,16 +100,19 @@ export const RemoteView = forwardRef(function RemoteView(
       );
     };
     const desktopPrefix = desktop ? "/claude-desktop" : "";
-    api(`${desktopPrefix}/vnc-credentials`)
+    const credentials = new AbortController();
+    const desktopChannel = desktop ? desktopInputChannel(
+      () => new WebSocket(runtimeSocketURL("/claude-desktop/input")),
+      { legacyRequest: value => api("/input", { target: "desktop", id: "desktop", ...value }, "POST", {}, { signal: credentials.signal }) },
+    ) : null;
+    api(`${desktopPrefix}/vnc-credentials`, undefined, "GET", {}, { signal: credentials.signal })
       .then(({ password, display_scale, dynamic_scale, pixel_wheel }) => {
         if (disposed) return;
-        // Such a guest renders at the density of the screen showing it.
-        let followScreen = dynamic_scale === true;
         client = new RFB(
           container,
           runtimeSocketURL(`${desktopPrefix}/vnc`),
           {
-            credentials: { password }, cageBrowserDisplay: !desktop, cageCursorFallback: desktop && guestPlatform === "windows",
+            credentials: { password }, cageBrowserDisplay: !desktop,
             // The Linux browser scrolls its page by the distance of a trackpad
             // gesture. A menu or a second pane declines it and gets wheel steps.
             cageWheelSink: !desktop && pixel_wheel === true
@@ -100,47 +120,37 @@ export const RemoteView = forwardRef(function RemoteView(
               : undefined,
           },
         );
+        clearHandshake = limitDisplayHandshake(client);
         rfb.current = client;
-        if (!/^(windows|darwin|macos)/.test(guestPlatform || "")) {
-          // A Linux guest takes key events as sent; see guest-keys.mjs. The
-          // other systems arrive here as "macos" and "windows-11".
-          keys = guestKeys(client.sendKey.bind(client));
-          client.sendKey = keys.sendKey;
-        }
-        installLocalCursorFallback(client._cursor,
-          !desktop && ["darwin", "macos"].includes(guestPlatform));
+        // A Linux guest takes key events as sent; see guest-keys.mjs.
+        keys = guestKeys(client.sendKey.bind(client));
+        client.sendKey = keys.sendKey;
         client.scaleViewport = true;
         client.resizeSession = false;
-        client.background = "#ffffff";
+        client.background = "var(--paper)";
         client.qualityLevel = 8;
         client.compressionLevel = 2;
-        client.addEventListener("connect", () => {
+        client.addEventListener("firstframe", () => {
           if (disposed) return;
           failures.current = 0;
           setConnection("connected");
-          sizeSync = displaySizeSync(
-            async (size) => {
-              const reply = await api(desktop ? "/claude-desktop/resize" : "/browser/resize", size);
-              // The guest kept its own density: size the display for that one.
-              if (size.scale !== undefined && reply?.scale !== size.scale && followScreen) {
-                followScreen = false;
-                resize();
-              }
-            },
-            { onError: () => setSizeError(true), onSuccess: () => setSizeError(false) },
+        });
+        client.addEventListener("connect", () => {
+          if (disposed) return;
+          setConnection("waiting");
+          sizing = followDisplaySize({
+            client, container, desktop, density: display_scale, follow: dynamic_scale === true,
+            zoom: () => current.current.zoom,
+            resize: (size) => api(desktop ? "/claude-desktop/resize" : "/browser/resize", size),
+            onError: () => setSizeError(true),
+            onSuccess: () => setSizeError(false),
+          });
+          displayResize.current = sizing;
+          const desktopText = desktop && desktopTextInput(
+            client, desktopChannel?.request,
+            committed => !disposed && (committed || current.current.visible),
+            () => window.cageSharedClipboardActive,
           );
-          const resize = () => {
-            if (disposed) return;
-            sizeSync.update(displayGeometry(container.getBoundingClientRect(), {
-              desktop, zoom: current.current.zoom, density: display_scale,
-              pixelRatio: followScreen ? window.devicePixelRatio : undefined,
-            }));
-          };
-          displayResize.current = { update: resize, retry: () => sizeSync.retry() };
-          resizeObserver = new ResizeObserver(resize);
-          resizeObserver.observe(container);
-          unwatchDensity = watchPixelRatio(resize);
-          resize();
           const preparePaste = () => {
             const id = current.current.tabId;
             return prepareClipboardPaste(desktop ? "desktop" : "browser", id, {
@@ -159,8 +169,8 @@ export const RemoteView = forwardRef(function RemoteView(
             },
             runKeyAction: action => client.cageRunInput(action),
           }, container, {
-            guestPlatform: () => current.current.guestPlatform,
             systemClipboard: () => current.current.systemClipboard,
+            claudeDesktop: desktop,
             copyText: !desktop
               ? (_sendCopy, valid, { id, context, key }) => {
                 if (current.current.systemClipboard !== false) return undefined;
@@ -191,20 +201,7 @@ export const RemoteView = forwardRef(function RemoteView(
                     : sendImage(payload, desktop ? "desktop" : "browser", id, { prepared });
                 }, valid, !desktop && !current.current.systemClipboard ? text => prepared.send({ text }) : undefined);
             },
-            insertText: (text) => {
-              if (desktop) {
-                if (!window.cageSharedClipboardActive) return client.cagePasteText(text);
-                return client.cageRunInput(async () => {
-                  const valid = () => !disposed && current.current.visible;
-                  const state = await api("/input", { target: "desktop", id: "desktop", mode: "status" });
-                  if (!state.available || !valid()) throw new Error("输入位置已失去焦点，请重新点击输入框");
-                  const session = crypto.randomUUID().replaceAll("-", "");
-                  const begun = await api("/input", { target: "desktop", id: "desktop", mode: "begin", context: state.context, session, sequence: 0 });
-                  if (!begun.available || !valid()) throw new Error("输入位置已失去焦点，请重新点击输入框");
-                  const result = await api("/input", { target: "desktop", id: "desktop", mode: "commit", session, sequence: 1, text });
-                  if (!result.available) throw new Error("文字输入未完成，请重新点击输入框");
-                });
-              }
+            insertText: desktop ? desktopText.insert : (text) => {
               const id = current.current.tabId;
               return client.cageRunInput(() => {
                 if (disposed || !current.current.visible || current.current.tabId !== id)
@@ -216,15 +213,17 @@ export const RemoteView = forwardRef(function RemoteView(
               if (value.mode !== "cancel" && (disposed || !current.current.visible ||
                   (desktop ? "desktop" : current.current.tabId) !== id))
                 throw new Error("输入位置已切换，请重新输入");
-              const result = await api("/input", { target: desktop ? "desktop" : "browser", id, ...value });
+              const result = desktop ? await desktopChannel.request(value)
+                : await api("/input", { target: "browser", id, ...value });
               if (value.mode !== "cancel" && !result.available)
                 throw new Error("输入位置已失去焦点，请重新输入");
               return result;
-            }),
+            }, value),
             tabId: () => desktop ? "desktop" : current.current.tabId,
             caretRect: async (session) => {
               const id = desktop ? "desktop" : current.current.tabId;
-              const value = await api("/input", { target: desktop ? "desktop" : "browser", id, mode: "status", session });
+              const value = desktop ? await desktopText.status(session)
+                : await api("/input", { target: "browser", id, mode: "status", session });
               return !disposed && current.current.visible &&
                 (desktop ? "desktop" : current.current.tabId) === id ? value : null;
             },
@@ -236,13 +235,12 @@ export const RemoteView = forwardRef(function RemoteView(
           if (current.current.visible && !document.activeElement?.closest(".chrome")) client.focus();
         });
         client.addEventListener("disconnect", () => {
+          desktopChannel?.dispose();
           keys?.stop();
           if (disposed) return;
           input.current?.dispose();
           input.current = null;
-          sizeSync?.dispose();
-          resizeObserver?.disconnect();
-          unwatchDensity?.();
+          sizing?.dispose();
           displayResize.current = null;
           retry();
         });
@@ -255,18 +253,19 @@ export const RemoteView = forwardRef(function RemoteView(
       });
     return () => {
       disposed = true;
-      sizeSync?.dispose();
+      credentials.abort();
+      desktopChannel?.dispose();
+      sizing?.dispose();
       displayResize.current = null;
       clearTimeout(reconnectTimer);
-      resizeObserver?.disconnect();
-      unwatchDensity?.();
       input.current?.dispose();
       input.current = null;
       keys?.stop();
+      clearHandshake?.();
       client?.disconnect();
       rfb.current = null;
     };
-  }, [attempt, screenVisible, desktop]);
+  }, [attempt, streamWanted, desktop]);
   useEffect(() => {
     if (focused && screenVisible && connection === "connected") {
       const t = setTimeout(() => { if (!document.activeElement?.closest(".chrome")) rfb.current?.focus(); }, 80);
@@ -278,23 +277,26 @@ export const RemoteView = forwardRef(function RemoteView(
       <div className="remote-canvas" ref={box} />
       {sizeError && connection === "connected" && (
         <div className="remote-size-warning connection-banner" role="alert">
-          画面尺寸未能同步，显示比例可能不准确。
-          <button onClick={() => displayResize.current?.retry()}>重试调整</button>
+          {translate("画面尺寸未能同步，显示比例可能不准确。")}
+          <button onClick={() => displayResize.current?.retry()}>{translate("重试调整")}</button>
         </div>
       )}
       {connection !== "connected" && (
+        // Once an attempt has failed, retries (automatic or from the button)
+        // only spin the icon: the title and button stay put instead of
+        // swapping with "connecting" on every attempt.
         <div className="view-overlay">
-          <RefreshCw className={connection === "connecting" ? "spin" : ""} />
+          <RefreshCw className={connection !== "disconnected" ? "spin" : ""} />
           <h3>
-            {connection === "connecting" ? "正在连接画面" : "画面连接已断开"}
+            {connection !== "disconnected" && failures.current === 0 ? translate("正在连接画面") : translate("画面连接已断开")}
           </h3>
-          <p>后台任务不会因画面断开而自动结束。</p>
-          {connection === "disconnected" && (
+          <p>{translate("后台任务不会因画面断开而自动结束。")}</p>
+          {(connection !== "connecting" || failures.current > 0) && (
             <button
               className="primary"
               onClick={() => setAttempt((v) => v + 1)}
             >
-              重新连接画面
+              {translate("重新连接画面")}
             </button>
           )}
         </div>
@@ -303,22 +305,55 @@ export const RemoteView = forwardRef(function RemoteView(
   );
 });
 
-export function TerminalView({ session, visible, focused = true, onStatus, onControls, onAccountChanged, onLoginTab }) {
+export function TerminalView(props) {
+  const [opened, setOpened] = useState(props.visible);
+  useEffect(() => { if (props.visible) setOpened(true); }, [props.visible]);
+  const privateLogin = (props.session.terminalKind || props.session.kind) === "claude-login";
+  if (!props.visible && (!opened || privateLogin)) return null;
+  return <OpenedTerminalView {...props} />;
+}
+
+function OpenedTerminalView({ session, visible, focused = true, onStatus, onControls, onAccountChanged, onLoginTab, onContinued }) {
+  const tr = useTranslation();
   const { appearance, theme, variant } = useAppearance();
   const box = useRef(),
     instance = useRef(),
-    fit = useRef(),
+    resizeTerminal = useRef(),
     socket = useRef();
   const [connected, setConnected] = useState(false),
-    [attempt, setAttempt] = useState(0),
+    [screenReady, setScreenReady] = useState(false),
+    [historyGap, setHistoryGap] = useState(false),
     [preparing, setPreparing] = useState(Boolean(session.cli_session_id && !session.closed));
   const revealStartup = useRef();
+  const hostInput = useRef(false);
+  hostInput.current = Boolean(session.host_input);
+  const paused = useRef(false);
+  paused.current = Boolean(session.paused);
+  const replayingHistory = useRef(false);
+  const discardInput = useRef(null);
+  useEffect(() => {
+    if (session.paused) discardInput.current?.();
+    if (instance.current) instance.current.options.disableStdin = Boolean(session.paused || replayingHistory.current);
+  }, [session.paused]);
+  const sessionClosed = useRef(false);
+  sessionClosed.current = Boolean(session.closed);
   const visibleRef = useRef(visible);
   visibleRef.current = visible;
   const focusedRef = useRef(focused);
   focusedRef.current = focused;
   useEffect(() => {
+    setConnected(false);
+    setScreenReady(false);
+    setHistoryGap(false);
     let disposed = false, emittingPaste = false, inputChain = Promise.resolve();
+    let inputTimer = null, pendingInput = [], inputGeneration = 0;
+    const clearPendingInput = () => {
+      inputGeneration++;
+      clearTimeout(inputTimer);
+      inputTimer = null;
+      pendingInput = [];
+    };
+    discardInput.current = clearPendingInput;
     const enqueue = (action) => {
       const result = inputChain.then(action);
       inputChain = result;
@@ -330,14 +365,15 @@ export function TerminalView({ session, visible, focused = true, onStatus, onCon
       if (disposed || !visibleRef.current || !focusedRef.current || !isClaudeLoginLink(uri)) return;
       try {
         const tab = await api(`/terminals/${session.id}/login-link`, { url: uri });
-        if (!disposed && visibleRef.current && focusedRef.current) onLoginTab?.(tab);
+        if (!disposed && visibleRef.current && focusedRef.current) await onLoginTab?.({ ...tab, url: uri });
       } catch (error) { if (!disposed) onStatus(error.message); }
     };
     const terminal = new Terminal({
+      disableStdin: paused.current,
       linkHandler: { activate(event, uri) {
         if (isClaudeLoginLink(uri)) return void activateLogin(event, uri);
         // Keep xterm's user confirmation for other explicit HTTP(S) links.
-        if (window.confirm(`打开此终端链接？\n${uri}`)) window.open(uri, "_blank", "noopener,noreferrer");
+        if (window.confirm(translate("打开此终端链接？\n{0}", uri))) window.open(uri, "_blank", "noopener,noreferrer");
       } },
       fontFamily: theme.fonts.code || systemCodeFont,
       fontSize: appearance.codeFontSize,
@@ -353,12 +389,6 @@ export function TerminalView({ session, visible, focused = true, onStatus, onCon
     terminal.loadAddon(new WebLinksAddon(activateLogin, { urlRegex: claudeLoginLink }));
     terminal.open(box.current);
     instance.current = terminal;
-    fit.current = fitter;
-    const ws = new WebSocket(
-      runtimeSocketURL(`/terminals/${session.id}/stream`),
-    );
-    ws.binaryType = "arraybuffer";
-    socket.current = ws;
     let startupPending = Boolean(session.cli_session_id && !session.closed);
     let startupVisible = !startupPending;
     setPreparing(startupPending);
@@ -372,7 +402,7 @@ export function TerminalView({ session, visible, focused = true, onStatus, onCon
     revealStartup.current = reveal;
     // A stalled launch or login prompt must remain accessible. The output is
     // retained in xterm throughout preparation, including on reconnect.
-    const startupTimer = startupPending ? setTimeout(reveal, 8000) : null;
+    let startupTimer = startupPending ? setTimeout(reveal, 8000) : null;
     const painted = () => {
       if (disposed || startupPending || startupVisible) return;
       const buffer = terminal.buffer.active;
@@ -384,28 +414,112 @@ export function TerminalView({ session, visible, focused = true, onStatus, onCon
       if (!screen.includes("WARNING:Loadingdevelopmentchannels")) reveal();
     };
     const startupRender = terminal.onRender(painted);
+    let lastSize = null;
     const resize = () => {
       if (!visibleRef.current) return;
       try {
         fitter.fit();
-        if (ws.readyState === WebSocket.OPEN)
-          ws.send(
-            JSON.stringify({
-              type: "resize",
-              cols: terminal.cols,
-              rows: terminal.rows,
-            }),
-          );
+        if (hostInput.current) {
+          lastSize = null;
+          return;
+        }
+        if (ws.readyState !== WebSocket.OPEN) return;
+        const { cols, rows } = terminal;
+        if (lastSize?.cols === cols && lastSize.rows === rows) return;
+        ws.send(JSON.stringify({ type: "resize", cols, rows }));
+        lastSize = { cols, rows };
       } catch {}
     };
-    ws.onopen = () => {
-      setConnected(true);
-      resize();
-      if (startupVisible && visibleRef.current && focusedRef.current) terminal.focus();
-    };
-    let historyFrame = false, replayingHistory = false;
+    replayingHistory.current = false;
+    let outputEnded = false;
+    let herdrView;
+    const ws = openTerminalStream({
+      url: () => runtimeSocketURL(`/terminals/${session.id}/stream`),
+      onSocket: globalThis.cageThor && (socket => {
+        herdrView = globalThis.cageThor.attachTerminal(terminal, fitter, box.current, socket, session.id,
+          () => replayingHistory.current, resize);
+      }),
+      // xterm 6 exposes handler registration but no public parser position.
+      // Use its actual state only at the replay/live boundary so split control
+      // strings and UTF-8 C1 introducers need no second terminal parser.
+      pendingControl() {
+        const input = terminal._core._inputHandler;
+        return input._parser.currentState !== input._parser.initialState || input._utf8Decoder.interim[0] === 0xc2;
+      },
+      ended: () => sessionClosed.current,
+      control(state) {
+        if (state.type === "terminal-end") outputEnded = true;
+        if (state.type === "cli-startup") {
+          startupPending = state.pending;
+          if (startupPending && startupVisible) {
+            startupVisible = false;
+            setPreparing(true);
+            clearTimeout(startupTimer);
+            startupTimer = setTimeout(reveal, 8000);
+          }
+          terminal.refresh(0, terminal.rows - 1);
+        }
+      },
+      write(data, historical, done) {
+        replayingHistory.current = historical;
+        terminal.options.disableStdin = historical || paused.current;
+        let output = data;
+        if (historical && (session.terminalKind || session.kind) === "claude-login") {
+          const history = new TextDecoder().decode(data);
+          if (history.trimEnd() === signInHistoryHint) {
+            output = tr(signInHistoryHint) + history.slice(signInHistoryHint.length);
+          }
+        }
+        terminal.write(output, () => {
+          if (disposed) return;
+          replayingHistory.current = false;
+          terminal.options.disableStdin = paused.current;
+          done();
+        });
+      },
+      restore(mode, done) {
+        setHistoryGap(mode === "gap");
+        if (mode === "reset") {
+          terminal.reset();
+          done();
+          return;
+        }
+        // End any partial control string and return to the normal screen.
+        // DECSTR resets terminal modes without erasing its existing scrollback.
+        replayingHistory.current = true;
+        terminal.options.disableStdin = true;
+        terminal.write("\x18\x1b\\\x1b[?1049l\x1b[!p\x1b[0m\r\n", () => {
+          if (disposed) return;
+          replayingHistory.current = false;
+          terminal.options.disableStdin = paused.current;
+          done();
+        });
+      },
+      connection(active, parked) {
+        if (disposed) return;
+        if (!active) {
+          clearPendingInput();
+          lastSize = null;
+        }
+        setConnected(active);
+        if (parked || (!active && !outputEnded && !sessionClosed.current)) {
+          setScreenReady(false);
+          terminal.blur();
+        }
+        if (!parked && !active) reveal();
+      },
+      ready() {
+        if (disposed || !visibleRef.current) return;
+        setScreenReady(true);
+        herdrView?.historyFinished();
+        resize();
+        if (startupVisible && focusedRef.current) terminal.focus();
+      },
+    });
+    socket.current = ws;
+    resizeTerminal.current = resize;
     const clipboardHandler = terminal.parser.registerOscHandler(52, async (data) => {
-      if (disposed || replayingHistory || !visibleRef.current || !focusedRef.current || !box.current?.contains(document.activeElement)) return true;
+      if (disposed || replayingHistory.current || !visibleRef.current || !focusedRef.current || !box.current?.contains(document.activeElement)) return true;
       const text = terminalClipboardText(data);
       if (text === undefined) return true;
       try {
@@ -414,50 +528,50 @@ export function TerminalView({ session, visible, focused = true, onStatus, onCon
       } catch { if (!disposed) onStatus("无法写入本机剪贴板"); }
       return true;
     });
-    ws.onmessage = (event) => {
-      if (typeof event.data === "string") {
-        let state;
-        try { state = JSON.parse(event.data); } catch { return; }
-        if (state.type === "cli-startup") {
-          startupPending = state.pending;
-          terminal.refresh(0, terminal.rows - 1);
-        }
-        if (state.type === "history") historyFrame = true;
-        return;
-      }
-      if (historyFrame) {
-        historyFrame = false;
-        replayingHistory = true;
-        terminal.write(new Uint8Array(event.data), () => { replayingHistory = false; });
-      } else terminal.write(new Uint8Array(event.data));
-    };
-    ws.onclose = () => { setConnected(false); reveal(); };
     const send = (data) => {
+      if (hostInput.current || paused.current || !visibleRef.current || replayingHistory.current) return;
       if (disposed || ws.readyState !== WebSocket.OPEN) throw new Error("终端已断开，请重新连接后重试");
-      ws.send(JSON.stringify({ type: "input", data }));
+      // A redraw can produce several synchronous device replies. Preserve
+      // byte order but send each event-loop batch as one PTY input message.
+      pendingInput.push(data);
+      if (inputTimer === null) inputTimer = setTimeout(() => {
+        inputTimer = null;
+        const data = pendingInput.join("");
+        pendingInput = [];
+        if (!disposed && visibleRef.current && !hostInput.current && !paused.current && ws.readyState === WebSocket.OPEN)
+          ws.send(JSON.stringify({ type: "input", data }));
+      }, 0);
     };
     terminal.onData((data) => {
+      // Replayed history can contain DA/DSR/OSC queries; xterm's answers to
+      // them belong to a past screen and would flood the shell's input.
+      if (disposed || replayingHistory.current || paused.current || !visibleRef.current) return;
+      const generation = inputGeneration;
       if (emittingPaste) send(data);
-      else void enqueue(() => send(data)).catch(() => {});
+      else void enqueue(() => { if (generation === inputGeneration) send(data); }).catch(() => {});
     });
     const receive = (content) => {
+      if (hostInput.current || paused.current) return;
+      const generation = inputGeneration;
+      const pasteAllowed = () => generation === inputGeneration && !disposed && visibleRef.current && focusedRef.current &&
+        !hostInput.current && !paused.current && ws.readyState === WebSocket.OPEN;
       // Attach rejection immediately, even while another image is in flight.
       const ready = Promise.resolve(content).then(value => ({ value }), error => ({ error }));
       onStatus("正在传递剪贴板内容…");
       void enqueue(async () => {
         const { value, error } = await ready;
         if (error) throw error;
-        if (disposed || !visibleRef.current || !focusedRef.current || ws.readyState !== WebSocket.OPEN) throw new Error("终端已切换或断开，请重新粘贴");
+        if (!pasteAllowed()) throw new Error("终端已切换或断开，请重新粘贴");
         let text = value.text || "";
         if (value.files || value.fileSelection) {
-          const result = await sendFiles(value, "terminal", session.id, { valid: () => !disposed && visibleRef.current && focusedRef.current && ws.readyState === WebSocket.OPEN });
+          const result = await sendFiles(value, "terminal", session.id, { valid: pasteAllowed });
           text = shellFilePaths(result.paths);
         }
         if (value.png) {
-          const result = await sendImage(value, "terminal", session.id, { valid: () => !disposed && visibleRef.current && focusedRef.current && ws.readyState === WebSocket.OPEN });
+          const result = await sendImage(value, "terminal", session.id, { valid: pasteAllowed });
           text = shellFilePaths([result.path]);
         }
-        if (disposed || !visibleRef.current || !focusedRef.current) throw new Error("终端已切换，请回到原终端重新粘贴");
+        if (!pasteAllowed()) throw new Error("终端已切换，请回到原终端重新粘贴");
         // Honor xterm's bracketed-paste mode without enqueuing behind this job.
         emittingPaste = true;
         try { terminal.paste(text); } finally { emittingPaste = false; }
@@ -494,8 +608,8 @@ export function TerminalView({ session, visible, focused = true, onStatus, onCon
         if (terminal.modes.mouseTrackingMode !== "none")
           void enqueue(() => send("\x1b[99;6u")).catch(() => {});
         onStatus(terminal.modes.mouseTrackingMode === "none"
-          ? "请先拖选要复制的终端文字"
-          : `当前程序接管了鼠标。请按住 ${isMac ? "Option" : "Shift"} 拖选文字，再复制。`);
+          ? translate("请先拖选要复制的终端文字")
+          : translate("当前程序接管了鼠标。请按住 {0} 拖选文字，再复制。", isMac ? "Option" : "Shift"));
         return;
       }
       void writeClipboard(text)
@@ -512,7 +626,7 @@ export function TerminalView({ session, visible, focused = true, onStatus, onCon
     host.addEventListener("copy", onCopy, true);
     onControls?.({
       edit(action) {
-        if (!box.current?.contains(document.activeElement)) return false;
+        if (!visibleRef.current || !focusedRef.current || !box.current?.contains(document.activeElement)) return false;
         if (action === "copy") {
           copySelection();
           return true;
@@ -529,6 +643,11 @@ export function TerminalView({ session, visible, focused = true, onStatus, onCon
       },
     });
     terminal.attachCustomKeyEventHandler((event) => {
+      // macOS can emit this keydown when switching input sources. Let the
+      // following compositionend commit the text once, without an early flush.
+      if (isMac && event.type === "keydown" && event.isComposing && event.key === "Unidentified" && event.keyCode === 0) {
+        return false;
+      }
       if (event.key === "Enter" && event.shiftKey && !event.metaKey && !event.ctrlKey && !event.altKey &&
           !event.isComposing && event.keyCode !== 229) {
         event.preventDefault();
@@ -541,22 +660,29 @@ export function TerminalView({ session, visible, focused = true, onStatus, onCon
         return false;
       }
       if (event.type !== "keydown") return true;
+      const editingInput = macTerminalEditingInput(event, terminal.buffer.active.type);
+      if (editingInput !== null) {
+        event.preventDefault();
+        terminal.input(editingInput, true);
+        return false;
+      }
+      const key = shortcutKey(event);
       const claudeImagePaste = ((session.terminalKind || session.kind) === "claude" || session.cli_session_id) &&
-        event.ctrlKey && !event.metaKey && !event.altKey && !event.shiftKey && event.key.toLowerCase() === "v";
+        event.ctrlKey && !event.metaKey && !event.altKey && !event.shiftKey && key === "v";
       if (claudeImagePaste && nativeAvailable()) {
         event.preventDefault();
         receive(readClipboardContent());
         return false;
       }
       if (!terminalModifier(event)) return true;
-      const key = event.key.toLowerCase();
       if (key === "c") {
         event.preventDefault();
         copySelection();
         return false;
       }
       if (key === "v") {
-        if (!nativeAvailable()) return true;
+        // Native paste events may be absent when the shortcut key is non-Latin.
+        if (!nativeAvailable() && event.key.toLowerCase() === "v") return true;
         event.preventDefault();
         receive(readClipboardContent());
         return false;
@@ -566,22 +692,24 @@ export function TerminalView({ session, visible, focused = true, onStatus, onCon
         terminal.selectAll();
         return false;
       }
-      if (["+", "=", "-"].includes(key)) {
+      const zoom = terminalZoomAction(event);
+      if (zoom) {
         event.preventDefault();
-        terminal.options.fontSize = Math.max(
-          10,
-          Math.min(26, terminal.options.fontSize + (key === "-" ? -1 : 1)),
-        );
+        terminal.options.fontSize = zoom === "reset"
+          ? appearance.codeFontSize
+          : Math.max(10, Math.min(26, terminal.options.fontSize + (zoom === "out" ? -1 : 1)));
         resize();
         return false;
       }
-      return !terminalModifier(event);
+      return isMac ? false : true;
     });
     const observer = new ResizeObserver(resize);
     observer.observe(box.current);
-    resize();
+    ws.setVisible(visibleRef.current);
     return () => {
       disposed = true;
+      discardInput.current = null;
+      clearPendingInput();
       clearTimeout(startupTimer);
       revealStartup.current = null;
       startupRender.dispose();
@@ -592,49 +720,51 @@ export function TerminalView({ session, visible, focused = true, onStatus, onCon
       host.removeEventListener("drop", onDrop);
       onControls?.(null);
       observer.disconnect();
+      herdrView?.dispose();
       ws.close();
+      socket.current = null;
+      resizeTerminal.current = null;
       terminal.dispose();
       instance.current = null;
     };
-  }, [session.id, attempt]);
+  }, [session.id, session.cli_session_id]);
   useEffect(() => {
+    socket.current?.setVisible(visible);
     if (visible) {
-      fit.current?.fit();
+      if (socket.current?.readyState !== WebSocket.OPEN) return;
+      resizeTerminal.current?.();
       if (focused && !preparing) instance.current?.focus();
-      const ws = socket.current,
-        t = instance.current;
-      if (ws?.readyState === WebSocket.OPEN && t)
-        ws.send(JSON.stringify({ type: "resize", cols: t.cols, rows: t.rows }));
     }
-  }, [visible, focused, preparing]);
+  }, [visible, focused, preparing, session.host_input]);
   useEffect(() => {
     if (!instance.current) return;
     instance.current.options.theme = terminalTheme(theme, variant);
     instance.current.options.fontFamily = theme.fonts.code || systemCodeFont;
     instance.current.options.fontSize = appearance.codeFontSize;
-    if (visibleRef.current) fit.current?.fit();
+    resizeTerminal.current?.();
   }, [theme, variant, appearance.codeFontSize]);
   return (
     <div className={`terminal-view ${visible ? "" : "concealed"}`}>
       {session.workspace_notice && <p className="connection-banner" role="status">{session.workspace_notice}</p>}
-      {visible && session.cli_session_id && <SessionAccount id={session.cli_session_id} request={terminalAccountRequest} compact
-        onChanged={onAccountChanged} />}
-      <div className={`terminal-host ${preparing ? "terminal-preparing" : ""}`} ref={box} aria-hidden={preparing || undefined} />
+      {visible && session.paused && <PausedSession id={session.cli_session_id} request={terminalAccountRequest} onContinued={onContinued} disabled={!connected} />}
+      {session.host_input && <p className="connection-banner" role="status">{tr("正在本机终端输入。关闭本机终端后可在这里继续。")}</p>}
+      {historyGap && <p className="connection-banner" role="status">{tr("隐藏期间的输出超过回放上限，已接回最近的终端输出。")}</p>}
+      <div className={`terminal-host ${preparing || !screenReady ? "terminal-preparing" : ""}`} ref={box} aria-hidden={preparing || !screenReady || undefined} />
       {preparing && (
         <div className="terminal-startup" role="status">
-          <span>正在准备 Claude 会话…</span>
-          <button onClick={() => revealStartup.current?.()}>显示启动过程</button>
+          <span>{tr("正在准备 Claude 会话…")}</span>
+          <button onClick={() => revealStartup.current?.()}>{tr("显示启动过程")}</button>
         </div>
       )}
-      {!connected && (
+      {(!connected || (!screenReady && !preparing)) && (
         <div className="terminal-note">
           {session.closed
-            ? "终端会话已结束。可点击项目右侧的终端图标新建终端。"
-            : "正在连接终端…"}
-          {!session.closed && (
-            <button onClick={() => setAttempt((v) => v + 1)}>
+            ? session.login_notice ? tr(session.login_notice) : tr("终端会话已结束。可点击项目右侧的终端图标新建终端。")
+            : tr("正在连接终端…")}
+          {!session.closed && !connected && (
+            <button onClick={() => { setScreenReady(false); socket.current?.reconnect(); }}>
               <RefreshCw size={13} />
-              重新连接
+              {tr("重新连接")}
             </button>
           )}
         </div>

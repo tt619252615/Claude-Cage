@@ -11,7 +11,8 @@ import (
 	"path/filepath"
 	"time"
 
-	"github.com/sylvinus/agent-vm/internal/paths"
+	"github.com/Lee-xeo/Claude-Cage/internal/desktopclient"
+	"github.com/Lee-xeo/Claude-Cage/internal/paths"
 )
 
 // Browser URLs use guest paths. The workbench's project and terminal actions
@@ -30,48 +31,24 @@ func (s *Server) browserStateForHost(body []byte) ([]byte, error) {
 		root := s.environmentDir()
 		for _, record := range downloads {
 			encoded, _ := json.Marshal(record)
-			var item browserDownloadInfo
+			var item desktopclient.BrowserDownloadInfo
 			if json.Unmarshal(encoded, &item) != nil {
 				continue
 			}
-			if s.macosGuest != nil || s.windowsGuest != nil {
-				item.Target = "browser"
-				mapped := s.nativeDownloadForHost(item)
-				record["name"], _ = json.Marshal(mapped.Name)
-				record["path"], _ = json.Marshal(mapped.Path)
-				record["state"], _ = json.Marshal(mapped.State)
-				record["retryable"], _ = json.Marshal(mapped.Retryable)
-				delete(record, "error")
-				if mapped.Error != "" {
-					record["error"], _ = json.Marshal(mapped.Error)
-				}
-				downloadsChanged = true
-				continue
-			}
-			if item.State != "saved" || !browserFileID.MatchString(item.ID) || !browserDownloadName(item.Name) || item.Path != guestPath(filepath.Join(root, "Downloads", item.Name)) {
+			if item.State != "saved" || !desktopclient.BrowserFileID.MatchString(item.ID) || !desktopclient.BrowserDownloadName(item.Name) || item.Path != guestPath(filepath.Join(root, "Downloads", item.Name)) {
 				continue
 			}
 			hostPath := filepath.Join(root, "Downloads", item.Name)
-			if _, err := readSavedDownload(s.profile, item.ID); err != nil {
-				_ = rememberDownload(s.profile, SavedDownload{ID: item.ID, Name: item.Name, Path: hostPath}, true)
+			if _, err := desktopclient.ReadSavedDownload(s.profile, item.ID); err != nil {
+				_ = desktopclient.RememberDownload(s.profile, desktopclient.SavedDownload{ID: item.ID, Name: item.Name, Path: hostPath}, true)
 			}
 			if paths.Windows() && hostPath != item.Path {
 				record["path"], _ = json.Marshal(hostPath)
 				downloadsChanged = true
 			}
 		}
-		if s.macosGuest != nil || s.windowsGuest != nil {
-			visible := make(map[string]bool, len(downloads))
-			for _, record := range downloads {
-				var id string
-				if json.Unmarshal(record["id"], &id) == nil {
-					visible[id] = true
-				}
-			}
-			s.discardMissingNativeDownloads("browser", visible)
-		}
 	}
-	if !paths.Windows() && s.windowsGuest == nil && s.macosGuest == nil {
+	if !paths.Windows() {
 		return body, nil
 	}
 	var tabs []map[string]json.RawMessage
@@ -84,26 +61,7 @@ func (s *Server) browserStateForHost(body []byte) ([]byte, error) {
 	}
 	byGuest := make(map[string]string, len(authorized))
 	for _, hostPath := range authorized {
-		if s.macosGuest != nil {
-			guestPath := macOSProjectPath(s.macosGuest.User, hostPath)
-			byGuest[guestPath] = hostPath
-			byGuest[filepath.Base(guestPath)] = hostPath
-		} else {
-			byGuest[guestPath(hostPath)] = hostPath
-		}
-	}
-	if s.windowsGuest != nil {
-		allowed := map[string]bool{}
-		for _, hostPath := range authorized {
-			allowed[hostPath] = true
-		}
-		s.mu.Lock()
-		for guestPath, hostPath := range s.windowsProjectHistory {
-			if allowed[hostPath] {
-				byGuest[guestPath] = hostPath
-			}
-		}
-		s.mu.Unlock()
+		byGuest[guestPath(hostPath)] = hostPath
 	}
 	changed := downloadsChanged
 	for _, tab := range tabs {

@@ -3,7 +3,6 @@ package main
 import (
 	"bytes"
 	"encoding/json"
-	"io"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -92,63 +91,28 @@ func TestHerdrPresetsAndArtwork(t *testing.T) {
 	}
 }
 
-func TestHerdrAppearanceHookRequiresKnownBundle(t *testing.T) {
-	for _, presetHook := range []string{presetListStart, "", presetListStart + presetListStart} {
-		raw := strings.Join([]string{terminalInputBinding, terminalHistoryBinding, terminalSocketBinding, presetHook, appearanceBinding}, "\n")
-		r := &http.Response{StatusCode: 200, Header: http.Header{}, Body: io.NopCloser(strings.NewReader(raw)), Request: httptest.NewRequest("GET", terminalBundlePath, nil)}
-		err := patchTerminalBundle(r)
-		if presetHook != presetListStart {
-			if err == nil {
-				t.Fatal("accepted missing or ambiguous preset binding")
-			}
-			continue
-		}
-		if err != nil {
-			t.Fatal(err)
-		}
-		body, err := io.ReadAll(r.Body)
-		if err != nil || !bytes.Contains(body, []byte("function cageThemeBrand(")) || !bytes.Contains(body, []byte("e.dataset.cagePreset=v.preset")) || !bytes.Contains(body, []byte(`"id":"herdr-window"`)) || !bytes.Contains(body, []byte(`"id":"herdr-night"`)) || !bytes.Contains(body, []byte("function cageHerdrArtwork(")) {
-			t.Fatal("bundle did not expose native appearance presets and artwork")
-		}
+func TestThorRuntimeServedBeforeWorkbench(t *testing.T) {
+	h := testHandler(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/html")
+		_, _ = w.Write([]byte(`<head><script type="module" src="/assets/main-new.js"></script></head>`))
+	}))
+	request := func(path string) *httptest.ResponseRecorder {
+		r := httptest.NewRequest("GET", "https://"+testConfig.Listen+path, nil)
+		r.RemoteAddr = "192.168.50.25:50000"
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, r)
+		return w
 	}
-}
-
-func TestMessagePaddingFallsBackToNativePaint(t *testing.T) {
-	bindings := []string{terminalInputBinding, terminalHistoryBinding, terminalSocketBinding, presetListStart, appearanceBinding, nativeRowPaint}
-	for _, count := range []int{0, 1, 2} {
-		raw := strings.Join(bindings, "\n") + strings.Repeat(trueColorBackground, count)
-		r := &http.Response{StatusCode: http.StatusOK, Header: http.Header{}, Body: io.NopCloser(strings.NewReader(raw)), Request: httptest.NewRequest("GET", terminalBundlePath, nil)}
-		if err := patchTerminalBundle(r); err != nil {
-			t.Fatal(err)
-		}
-		body, err := io.ReadAll(r.Body)
-		if err != nil || bytes.Contains(body, []byte("data-herdr-message-padding")) != (count == 1) ||
-			bytes.Count(body, []byte(trueColorBackground)) != count {
-			t.Errorf("unexpected paint adapter for %d matching render hooks", count)
-		}
+	html := request("/")
+	hook, module := strings.Index(html.Body.String(), thorScriptPath), strings.Index(html.Body.String(), "main-new.js")
+	if html.Code != 200 || hook < 0 || hook >= module {
+		t.Fatal("Thor runtime must load before the workbench module")
 	}
-}
-
-func TestSidebarPatchIsAtomic(t *testing.T) {
-	anchors := []string{
-		"let Ee=he(),[De,Oe]=(0,B.useState)({})",
-		"className:`sidebar-scroll`,children:[",
-		"className:`sidebar-section-actions`,children:[u&&",
-		"d=u?s:s.slice(0,pb)",
-		"!!s.length&&(0,V.jsx)(cb,{tabs:d",
-		"s.length>pb&&(0,V.jsx)(`button`,{className:`project-session-toggle`",
-	}
-	body := strings.Join(anchors, "\n")
-	patched := string(patchSidebar([]byte(body)))
-	if !strings.Contains(patched, "cage-history-toggle") || !strings.Contains(patched, "cageSidebarView.projectRows") {
-		t.Fatal("missing sidebar toggle or project filter")
-	}
-	for _, anchor := range anchors {
-		for _, other := range []string{body + anchor, strings.Replace(body, anchor, "", 1)} {
-			if string(patchSidebar([]byte(other))) != other {
-				t.Fatalf("partial sidebar patch for absent or duplicate %q", anchor)
-			}
-		}
+	js := request(thorScriptPath)
+	if js.Code != 200 || !strings.HasPrefix(js.Header().Get("Content-Type"), "text/javascript") ||
+		!bytes.Contains(js.Body.Bytes(), []byte("globalThis.cageThor")) ||
+		!bytes.Contains(js.Body.Bytes(), []byte(`"id": "herdr-window"`)) {
+		t.Fatal("Thor runtime is missing its hooks or appearance catalog")
 	}
 }
 
@@ -172,22 +136,6 @@ func TestThemeIconsServedLocally(t *testing.T) {
 	}
 }
 
-func TestTerminalFontPatchIsAtomic(t *testing.T) {
-	anchors := []string{resolvedTheme, appearanceDeps, themeEdit, fontPlaceholder}
-	body := strings.Join(anchors, "\n")
-	patched := string(patchTerminalFont([]byte(body)))
-	if !strings.Contains(patched, "function useCageTerminalFont(") || !strings.Contains(patched, "preset:e.fonts&&") || !strings.Contains(patched, "[t,_,a,v]") {
-		t.Fatal("terminal font and appearance settings must change together")
-	}
-	for _, anchor := range anchors {
-		for _, invalid := range []string{body + anchor, strings.Replace(body, anchor, "", 1)} {
-			if string(patchTerminalFont([]byte(invalid))) != invalid {
-				t.Fatalf("partial font patch for absent or duplicate %q", anchor)
-			}
-		}
-	}
-}
-
 func TestTerminalFontAssets(t *testing.T) {
 	h := testHandler(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		t.Fatalf("unexpected font request to backend")
@@ -206,28 +154,6 @@ func TestTerminalFontAssets(t *testing.T) {
 		h.ServeHTTP(w, req)
 		if w.Code != 200 || !strings.HasPrefix(w.Header().Get("Content-Type"), asset.mime) || !bytes.HasPrefix(w.Body.Bytes(), []byte(asset.prefix)) {
 			t.Errorf("invalid response for %s", path)
-		}
-	}
-}
-
-func TestSceneGalleryPatchIsAtomic(t *testing.T) {
-	anchors := []string{
-		"function Kn(e,t,n){let r=Hn[t]?.[n];",
-		"className:`sidebar-top`,children:[",
-		"className:`welcome`,children:",
-	}
-	raw := strings.Join(anchors, "\n")
-	got := string(patchSceneGallery([]byte(raw)))
-	for _, hook := range []string{"function CageSceneGallery(", "(0,V.jsx)(CageSceneGallery,{}),", "onClick:cageSceneSpark,", "ref:cageWelcomePortrait,", "function cageLivePortrait("} {
-		if strings.Count(got, hook) != 1 {
-			t.Errorf("expected one gallery hook %q", hook)
-		}
-	}
-	for _, anchor := range anchors {
-		for _, changed := range []string{strings.Replace(raw, anchor, "", 1), raw + anchor} {
-			if string(patchSceneGallery([]byte(changed))) != changed {
-				t.Errorf("applied partial gallery patch with unknown binding %q", anchor)
-			}
 		}
 	}
 }
@@ -259,22 +185,6 @@ func TestSceneLibraryAssets(t *testing.T) {
 			}
 			if rec.Code != 200 || len(data) < 12 || string(data[8:12]) != "WEBP" || !strings.Contains(rec.Header().Get("Cache-Control"), "immutable") {
 				t.Errorf("bad wallpaper %s", file)
-			}
-		}
-	}
-}
-
-func TestSceneRotationPatchIsAtomic(t *testing.T) {
-	hooks := []string{"cy=()=>(0,B.useContext)(sy)", "function CageSceneGallery(", "v=(function useCageTerminalFont(", ")(B,t[_+`Theme`]);g.current=t,", "theme:v,variant:_,loading:s,saving:u,"}
-	raw := strings.Join(hooks, "\n")
-	got := string(patchSceneRotation([]byte(raw)))
-	if !strings.Contains(got, "rotation:cageDisplay.rotation") || !strings.Contains(got, ")(B,cageDisplay.theme)") {
-		t.Fatal("rotation not wired to provider")
-	}
-	for _, hook := range hooks {
-		for _, s := range []string{raw + hook, strings.Replace(raw, hook, "", 1)} {
-			if string(patchSceneRotation([]byte(s))) != s {
-				t.Errorf("rotation patch modified unknown hook %q", hook)
 			}
 		}
 	}

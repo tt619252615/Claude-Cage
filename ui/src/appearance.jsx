@@ -6,12 +6,17 @@ import React, {
   useState,
 } from "react";
 import { api, native, nativeAvailable } from "./api";
+import { useAccount } from "./account";
+import { applyThemePreset, themeCatalog } from "./appearance-presets.mjs";
+import { isMac } from "./platform.mjs";
 import {
+  appearanceSurface,
   defaultAppearance,
   normalizeAppearance,
   themeVariables,
 } from "./appearance-state.mjs";
 
+const useDisplayTheme = globalThis.cageThor?.useDisplayTheme || ((_react, _account, theme) => ({ theme }));
 const AppearanceContext = createContext(null);
 export const useAppearance = () => useContext(AppearanceContext);
 export function AppearanceProvider({ children }) {
@@ -43,7 +48,8 @@ export function AppearanceProvider({ children }) {
         ? "dark"
         : "light"
       : appearance.mode;
-  const theme = appearance[variant + "Theme"];
+  const { account } = useAccount();
+  const { theme, rotation } = useDisplayTheme(React, account, appearance[variant + "Theme"], loading || saving, themeCatalog, applyThemePreset);
   current.current = appearance;
   useEffect(() => {
     let live = true;
@@ -88,9 +94,17 @@ export function AppearanceProvider({ children }) {
       "--control-cursor",
       appearance.pointerCursors ? "pointer" : "default",
     );
+    const surface = appearanceSurface({
+      isMac,
+      opaqueWindows: theme.opaqueWindows,
+      fontSmoothing: appearance.fontSmoothing,
+    });
     root.dataset.theme = variant;
-    root.dataset.translucent = String(!theme.opaqueWindows);
-    root.dataset.fontSmoothing = String(appearance.fontSmoothing);
+    root.dataset.preset = theme.preset || "custom";
+    globalThis.cageThor?.applyTheme(root, theme, themeCatalog);
+    root.dataset.translucent = String(surface.translucent);
+    root.dataset.fontSmoothing = String(surface.fontSmoothing);
+    root.dataset.blurStatusNetwork = String(appearance.blurStatusNetwork);
     root.dataset.reducedMotion = String(
       appearance.reducedMotion === "on" ||
         (appearance.reducedMotion === "system" && systemReduced),
@@ -102,11 +116,29 @@ export function AppearanceProvider({ children }) {
         variant,
         background: variables["--sidebar"],
         foreground: variables["--sidebar-ink"],
-        translucent: !theme.opaqueWindows,
+        menuBackground: variables["--chrome"],
+        menuForeground: variables["--ink"],
+        muted: variables["--muted"],
+        border: variables["--line"],
+        hover: variables["--hover"],
+        selected: variables["--selected"],
+        danger: variables["--danger"],
+        translucent: surface.translucent,
       }).catch(() =>
         setError("外观已应用到工作台，原生窗口未能同步，请重新打开 Cage。"),
       );
-  }, [appearance, variant, systemReduced]);
+  }, [appearance, theme, variant, systemReduced]);
+  useEffect(() => {
+    if (loading || !appearance.syncGuestTheme) return;
+    let cancelled = false;
+    queue.current.catch(() => {}).then(() => {
+      if (!cancelled && current.current.syncGuestTheme)
+        api("/appearance/guest-theme", { variant }).catch(() => {});
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [loading, appearance.syncGuestTheme, variant]);
   const update = (next) => {
     next = normalizeAppearance(
       typeof next === "function" ? next(current.current) : next,
@@ -141,6 +173,7 @@ export function AppearanceProvider({ children }) {
         appearance,
         theme,
         variant,
+        rotation,
         loading,
         saving,
         error,

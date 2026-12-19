@@ -30,8 +30,8 @@ function cageAtmosphere(id, intensity) {
 }
 
 function CageAirPreview({ id, intensity }) {
-  const ref = B.useRef(null);
-  B.useLayoutEffect(() => {
+  const ref = React.useRef(null);
+  React.useLayoutEffect(() => {
     const host = ref.current;
     if (matchMedia("(prefers-reduced-motion: reduce)").matches) return;
     const air = cageAtmosphere(id, intensity);
@@ -39,7 +39,7 @@ function CageAirPreview({ id, intensity }) {
     host.append(air);
     return () => air.remove();
   }, [id, intensity]);
-  return B.createElement("span", { ref, "aria-hidden": true, className: "scene-air-preview" });
+  return React.createElement("span", { ref, "aria-hidden": true, className: "scene-air-preview" });
 }
 
 // Herdr supplies only visible tab markers. Recheck the focused lane at click time.
@@ -60,8 +60,8 @@ function cageNextStatusTab(tabs, status) {
 
 function CageAgentSummary() {
   const labels = { working: "运行", blocked: "等待", done: "完成" };
-  const [counts, update] = B.useState(null);
-  B.useEffect(() => {
+  const [counts, update] = React.useState(null);
+  React.useEffect(() => {
     function read() {
       const totals = { working: 0, blocked: 0, done: 0 };
       for (const tab of cageStatusTabs()) {
@@ -74,13 +74,13 @@ function CageAgentSummary() {
     return () => document.removeEventListener("cage-tab-activity", read);
   }, []);
   if (!counts || !Object.values(counts).some(Boolean)) return null;
-  return B.createElement("div", { className: "scene-agents", role: "group", "aria-label": "当前 Herdr 可见标签" },
-    Object.entries(labels).map(([status, label]) => B.createElement("button", {
+  return React.createElement("div", { className: "scene-agents", role: "group", "aria-label": "当前 Herdr 可见标签" },
+    Object.entries(labels).map(([status, label]) => React.createElement("button", {
       key: status, type: "button", "data-state": status, disabled: !counts[status],
       title: "定位当前 Herdr 中下一个" + label + "的可见标签",
       onClick() {
         const tab = cageNextStatusTab(cageStatusTabs(), status);
         tab?.closest(".terminal-host")?.cageHerdrView?.selectTab?.(tab);
       },
-    }, label, B.createElement("strong", null, counts[status]))));
+    }, label, React.createElement("strong", null, counts[status]))));
 }

@@ -11,10 +11,9 @@ import (
 	"path/filepath"
 	"strings"
 	"syscall"
-	"time"
 
-	"github.com/sylvinus/agent-vm/internal/diagnostics"
-	"github.com/sylvinus/agent-vm/internal/host"
+	"github.com/Lee-xeo/Claude-Cage/internal/diagnostics"
+	"github.com/Lee-xeo/Claude-Cage/internal/host"
 	"golang.org/x/sys/windows"
 )
 
@@ -73,9 +72,6 @@ func stopWindowsCore(profile string) error {
 	if err != nil {
 		return err
 	}
-	if !strings.EqualFold(filepath.Clean(core), filepath.Clean(record.Executable)) {
-		return errors.New("Cage 代理进程不属于当前安装目录")
-	}
 	handle, err := windows.OpenProcess(windows.PROCESS_QUERY_LIMITED_INFORMATION|windows.PROCESS_TERMINATE|windows.SYNCHRONIZE, false, record.PID)
 	if errors.Is(err, windows.ERROR_INVALID_PARAMETER) {
 		return removeStaleCore(profile, path)
@@ -89,6 +85,12 @@ func stopWindowsCore(profile string) error {
 		return err
 	}
 	defer windows.CloseHandle(handle)
+	// An exited process stays openable while another handle keeps it, and its
+	// image name can no longer be queried (ERROR_GEN_FAILURE). Its PID cannot be
+	// reused meanwhile, so an exited object here never names a running process.
+	if exited, err := windows.WaitForSingleObject(handle, 0); err == nil && exited == windows.WAIT_OBJECT_0 {
+		return removeStaleCore(profile, path)
+	}
 	image, created, err := identifyCore(handle)
 	if err != nil {
 		return err
@@ -97,6 +99,9 @@ func stopWindowsCore(profile string) error {
 		// The recorded core exited and its PID was reused, typically after a
 		// reboot. Forget the stale record and leave the other process alone.
 		return removeStaleCore(profile, path)
+	}
+	if !strings.EqualFold(filepath.Clean(core), filepath.Clean(record.Executable)) {
+		return errCoreFromOtherInstall
 	}
 	var code uint32
 	if err := windows.GetExitCodeProcess(handle, &code); err != nil {
@@ -142,6 +147,12 @@ func removeStaleCore(profile, path string) error {
 }
 
 func removeWindowsCoreSocket(profile string) error {
+	// Earlier versions kept the socket in Temp, where removing it can fail
+	// (ERROR_CANT_ACCESS_FILE). It is no longer used: clean it up when
+	// possible, and never let it block stopping or starting the core.
+	legacy := legacyWindowsSocket(profile)
+	_ = os.Remove(legacy)
+	_ = os.Remove(filepath.Dir(legacy)) // only when empty
 	if err := os.Remove(Socket(profile)); err != nil && !os.IsNotExist(err) {
 		return &coreError{stage: "socket.remove", err: err}
 	}
@@ -156,13 +167,12 @@ func stopWindowsCoreAfterFailure(profile string, cause error) error {
 }
 
 func startWindowsCore(ctx context.Context, profile string, s Store) error {
-	name, err := PhysicalInterface(ctx)
+	name, err := EgressInterface(ctx, profile)
 	if err != nil {
 		return err
 	}
 	path := filepath.Join(Dir(profile), "config.yaml")
-	bound, _ := BoundInterface(path)
-	if bound == name && Running(ctx, profile, s) {
+	if BindingMatches(path, name) && Running(ctx, profile, s) {
 		return nil
 	}
 	if err := Validate(ctx, profile, s); err != nil {
@@ -180,7 +190,7 @@ func startWindowsCore(ctx context.Context, profile string, s Store) error {
 	if err != nil {
 		return err
 	}
-	if err := host.EnsurePrivateDir(filepath.Dir(Socket(profile))); err != nil {
+	if _, err := WindowsSocket(profile); err != nil {
 		return err
 	}
 	b, err := s.Runtime(profile)
@@ -197,7 +207,7 @@ func startWindowsCore(ctx context.Context, profile string, s Store) error {
 	if err := removeWindowsCoreSocket(profile); err != nil {
 		return err
 	}
-	log := diagnostics.New(profile).Stream("proxy", "warn")
+	log := CoreLogStream(diagnostics.New(profile), profile, "warn")
 
 	cmd := exec.Command(core, "-d", Dir(profile), "-f", path)
 	cmd.Env, cmd.Stdout, cmd.Stderr = coreEnvironment(Dir(profile)), log, log
@@ -225,66 +235,22 @@ func startWindowsCore(ctx context.Context, profile string, s Store) error {
 		_ = cmd.Wait()
 		return err
 	}
+	exited := make(chan struct{})
 	go func() {
 		err := cmd.Wait()
 		_ = log.Close()
 		if err != nil {
 			_ = diagnostics.New(profile).Record("error", "proxy", "core exited: "+err.Error())
 		}
+		close(exited)
 	}()
-	ticker := time.NewTicker(100 * time.Millisecond)
-	defer ticker.Stop()
-	timeout := time.NewTimer(15 * time.Second)
-	defer timeout.Stop()
-	var lastReadiness error
-	for {
-		select {
-		case <-ctx.Done():
-			return stopWindowsCoreAfterFailure(profile, ctx.Err())
-		case <-timeout.C:
-			return stopWindowsCoreAfterFailure(profile, errors.Join(errors.New("代理核心启动超时，请查看私有代理日志"), lastReadiness))
-		case <-ticker.C:
-			lastReadiness = checkRunning(ctx, profile, s)
-			if lastReadiness == nil {
-				if err := host.ProtectFile(Socket(profile)); err != nil {
-					return stopWindowsCoreAfterFailure(profile, &coreError{stage: "socket.protect", err: err})
-				}
-				return nil
-			}
-		}
+	if err := waitForCoreReady(ctx, exited, coreReadyTimeout, func() error {
+		return checkRunning(ctx, profile, s)
+	}); err != nil {
+		return stopWindowsCoreAfterFailure(profile, err)
 	}
-}
-
-func windowsPhysicalInterface(ctx context.Context) (string, error) {
-	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
-	defer cancel()
-	// Select only hardware adapters with a usable IPv4 default route. Virtual
-	// VPN/TUN adapters never become the proxy's underlying host connection.
-	const script = `$ErrorActionPreference='Stop'; [Console]::OutputEncoding=[Text.UTF8Encoding]::new($false); $candidates=@(Get-NetAdapter -Physical | Where-Object Status -eq 'Up' | ForEach-Object { $a=$_; $ip=Get-NetIPAddress -InterfaceIndex $a.ifIndex -AddressFamily IPv4 -ErrorAction SilentlyContinue | Where-Object { $_.AddressState -eq 'Preferred' -and $_.IPAddress -notlike '169.254.*' }; $routes=Get-NetRoute -InterfaceIndex $a.ifIndex -AddressFamily IPv4 -DestinationPrefix '0.0.0.0/0' -ErrorAction SilentlyContinue; if ($ip) { $routes | Where-Object { $_.NextHop -ne '0.0.0.0' } | ForEach-Object { [pscustomobject]@{Name=$a.Name;Index=$a.ifIndex;Metric=($_.RouteMetric+$_.InterfaceMetric)} } } }); $best=$candidates | Sort-Object Metric,Index | Select-Object -First 1; if (!$best) { exit 2 }; $best | ConvertTo-Json -Compress`
-	root := os.Getenv("SystemRoot")
-	if root == "" {
-		root = `C:\Windows`
+	if err := host.ProtectFile(Socket(profile)); err != nil {
+		return stopWindowsCoreAfterFailure(profile, &coreError{stage: "socket.protect", err: err})
 	}
-	cmd := exec.CommandContext(ctx, filepath.Join(root, "System32", "WindowsPowerShell", "v1.0", "powershell.exe"), "-NoProfile", "-NonInteractive", "-Command", script)
-	cmd.SysProcAttr = &syscall.SysProcAttr{HideWindow: true}
-	out, err := cmd.Output()
-	if err != nil {
-		var exited *exec.ExitError
-		if errors.As(err, &exited) && exited.ExitCode() == 2 {
-			return "", errors.New("未找到可用的物理 IPv4 网卡。请连接以太网或 Wi-Fi；仅有虚拟网卡的 Windows 虚拟机和云主机暂不可用。Cage 外网保持关闭")
-		}
-		return "", errors.New("无法读取 Windows 物理网卡信息，请确认系统网络服务正常后重试；Cage 外网保持关闭")
-	}
-	var selected struct {
-		Name  string
-		Index int
-	}
-	if json.Unmarshal(out, &selected) != nil || selected.Name == "" || selected.Index <= 0 {
-		return "", errors.New("Windows 物理网卡信息无效")
-	}
-	iface, err := net.InterfaceByIndex(selected.Index)
-	if err != nil || iface.Flags&net.FlagUp == 0 || iface.Flags&net.FlagLoopback != 0 {
-		return "", errors.New("物理网卡已断开，请重试")
-	}
-	return iface.Name, nil
+	return nil
 }

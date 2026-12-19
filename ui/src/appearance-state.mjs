@@ -1,6 +1,22 @@
 export const systemUIFont =
-  '-apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", sans-serif';
-export const systemCodeFont = '"SF Mono", Menlo, Consolas, monospace';
+  '-apple-system, BlinkMacSystemFont, "Segoe UI Variable", "Segoe UI", "PingFang SC", "Microsoft YaHei UI", "Microsoft YaHei", sans-serif';
+export const systemCodeFont =
+  '"SF Mono", Menlo, "Cascadia Mono", Consolas, "PingFang SC", "Microsoft YaHei UI", monospace';
+export function appearanceSurface({ isMac = false, opaqueWindows = false, fontSmoothing = false } = {}) {
+  // Only macOS hosts a native translucent backdrop (NSVisualEffectView) and
+  // expects -webkit-font-smoothing: antialiased. Windows WebView2 and Linux
+  // GTK3/WebKitGTK render on opaque surfaces where sidebar backdrop-filter
+  // and grayscale font smoothing degrade subpixel text clarity.
+  return {
+    translucent: Boolean(isMac && !opaqueWindows),
+    fontSmoothing: Boolean(isMac && fontSmoothing),
+  };
+}
+export function uiFontSuggestionsForPlatform({ isWindows = false, isLinux = false } = {}) {
+  if (isWindows) return ["Segoe UI Variable", "Segoe UI", "Microsoft YaHei UI", "Arial"];
+  if (isLinux) return ["system-ui", "Noto Sans CJK SC", "Ubuntu", "Cantarell", "DejaVu Sans"];
+  return ["system-ui", "PingFang SC", "Helvetica Neue", "Arial"];
+}
 import { presets } from "./appearance-presets.mjs";
 export {
   presets,
@@ -30,12 +46,16 @@ export const defaultAppearance = {
   pointerCursors: false,
   fontSmoothing: true,
   reducedMotion: "system",
+  syncGuestTheme: true,
+  blurStatusNetwork: false,
 };
 export function normalizeAppearance(value = {}) {
   value = value && typeof value === "object" ? value : {};
   return {
     ...defaultAppearance,
     ...value,
+    syncGuestTheme: value.syncGuestTheme !== false,
+    blurStatusNetwork: value.blurStatusNetwork === true,
     customThemes: Array.isArray(value.customThemes) ? value.customThemes : [],
     lightTheme: {
       ...defaultAppearance.lightTheme,
@@ -81,6 +101,20 @@ function luminance(hex) {
     .map((v) => (v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4));
   return r * 0.2126 + g * 0.7152 + b * 0.0722;
 }
+function contrastBetween(a, b) {
+  const left = luminance(a),
+    right = luminance(b);
+  return (Math.max(left, right) + 0.05) / (Math.min(left, right) + 0.05);
+}
+function deriveMuted(ink, surface) {
+  const baseContrast = contrastBetween(ink, surface);
+  if (baseContrast <= 5.2) return mix(ink, surface, 0.14);
+  for (const weight of [0.34, 0.28, 0.22, 0.16, 0.12, 0.08]) {
+    const candidate = mix(ink, surface, weight);
+    if (contrastBetween(candidate, surface) >= 4.6) return candidate;
+  }
+  return mix(ink, surface, 0.08);
+}
 export function themeVariables(theme, variant) {
   const { surface, ink, accent, contrast } = theme;
   const chrome = mix(surface, ink, 0.025 + contrast * 0.00055);
@@ -91,14 +125,14 @@ export function themeVariables(theme, variant) {
     "--chrome-dark": mix(surface, ink, 0.1),
     "--ink": ink,
     "--strong": mix(ink, variant === "light" ? "#000000" : "#ffffff", 0.15),
-    "--muted": mix(ink, surface, 0.15),
+    "--muted": deriveMuted(ink, surface),
     "--accent": accent,
     "--focus": accent,
     "--input": surface,
     "--line": line,
-    "--hover": mix(surface, ink, 0.09),
-    "--selected": mix(surface, ink, 0.13),
-    "--selection": mix(surface, accent, 0.32),
+    "--hover": mix(surface, ink, 0.065),
+    "--selected": mix(surface, ink, 0.105),
+    "--selection": mix(surface, accent, 0.28),
     "--button": ink,
     "--button-ink": surface,
     "--link": accent,

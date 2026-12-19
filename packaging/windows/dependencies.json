@@ -1,22 +1,31 @@
 {
   "architecture": "amd64",
   "dotnet": {
-    "runtimeVersion": "10.0.14"
+    "runtimeVersion": "10.0.15"
   },
   "mihomo": {
-    "version": "v1.19.33",
-    "file": "mihomo-windows-amd64-compatible-v1.19.33.zip",
-    "url": "https://github.com/MetaCubeX/mihomo/releases/download/v1.19.33/mihomo-windows-amd64-compatible-v1.19.33.zip",
+    "version": "v1.19.35",
+    "file": "mihomo-windows-amd64-compatible-v1.19.35.zip",
+    "url": "https://github.com/MetaCubeX/mihomo/releases/download/v1.19.35/mihomo-windows-amd64-compatible-v1.19.35.zip",
     "algorithm": "SHA256",
-    "hash": "7aaf636a4f2172dcd8ec34ac4f52797b059195e5afd6409508c963e545f8864d",
-    "source": "https://github.com/MetaCubeX/mihomo/archive/refs/tags/v1.19.33.tar.gz"
+    "hash": "ef7dd4dfd66a3c0f89325b6a69a946ca0962f5419c2e35df70d64647cde5dc6a",
+    "source": "https://github.com/MetaCubeX/mihomo/archive/refs/tags/v1.19.35.tar.gz"
   },
   "mihomoSource": {
-    "version": "v1.19.33",
-    "file": "mihomo-v1.19.33-source.tar.gz",
-    "url": "https://github.com/MetaCubeX/mihomo/archive/refs/tags/v1.19.33.tar.gz",
+    "version": "v1.19.35",
+    "file": "mihomo-v1.19.35-source.tar.gz",
+    "url": "https://github.com/MetaCubeX/mihomo/archive/refs/tags/v1.19.35.tar.gz",
     "algorithm": "SHA256",
-    "hash": "e7c596b37ff27ec487d19b1920f73e0c97a78067ea35766530ee9659ade72711"
+    "hash": "e12ba99db5c0d551c32d1701e86e06827942c2e87e675570cdcffacc08fa5647"
+  },
+  "conpty": {
+    "version": "1.25.261109001",
+    "file": "Microsoft.Windows.Console.ConPTY.1.25.261109001.nupkg",
+    "url": "https://www.nuget.org/api/v2/package/Microsoft.Windows.Console.ConPTY/1.25.261109001",
+    "algorithm": "SHA256",
+    "hash": "3d77f535df848e44225c2a8912ac844fecb23f3057732b639f3034b587496f09",
+    "source": "https://github.com/microsoft/terminal",
+    "license": "MIT"
   },
   "openssh": {
     "version": "10.4.0.0p1-Preview",
@@ -40,10 +49,11 @@
     "url": "https://qemu.weilnetz.de/w64/2026/qemu-w64-setup-20260811.exe",
     "algorithm": "SHA512",
     "hash": "5bcf9eed634e8575a37b74f445af41a2fe4106da512d0c30c368301d4c105037fdfab40a5287367a28a957624cddebbc8c07e16c88ab6634f554cdf3d16bf543",
-    "source": "https://repo.or.cz/qemu/ar7.git/commit/e470268ff446ec56728215a987ed166d5ed8fb64"
+    "source": "https://github.com/qemu/qemu/commit/e470268ff446ec56728215a987ed166d5ed8fb64"
   },
   "qemuSource": {
-    "repository": "https://repo.or.cz/qemu/ar7.git",
+    "repository": "https://github.com/qemu/qemu.git",
+    "archiveUrl": "https://github.com/Lee-xeo/Claude-Cage/releases/download/v0.1.8/qemu-e470268ff446ec56728215a987ed166d5ed8fb64-source.tar.gz",
     "commit": "e470268ff446ec56728215a987ed166d5ed8fb64",
     "prefix": "qemu-e470268ff446ec56728215a987ed166d5ed8fb64/",
     "file": "qemu-e470268ff446ec56728215a987ed166d5ed8fb64-source.tar",
@@ -55,5 +65,43 @@
     "url": "https://github.com/qemu/keycodemapdb/archive/f5772a62ec52591ff6870b7e8ef32482371f22c6.tar.gz",
     "algorithm": "SHA256",
     "hash": "d014b53382dbb17b8196ad12f50de7f20d0ef1b9f7d54b0be51a6cbb14209195"
-  }
+  },
+  "qemuPythonWheels": [
+    {
+      "name": "pip",
+      "version": "26.3",
+      "file": "pip-26.3-py3-none-any.whl",
+      "url": "https://files.pythonhosted.org/packages/07/25/ee8c38ae72d66b844ce8eb9711ba905dba21ca1a8a0c960057c41cd23337/pip-26.3-py3-none-any.whl",
+      "algorithm": "SHA256",
+      "hash": "f3b60b20ffaadd4415ed7957212a38ac63fa4c5fa375bd0f4a797777940fad13",
+      "license": "MIT"
+    },
+    {
+      "name": "setuptools",
+      "version": "84.2.1",
+      "file": "setuptools-84.2.1-py3-none-any.whl",
+      "url": "https://files.pythonhosted.org/packages/ef/55/6dc6d6bb953bdfc52519a0059592c52b6e3b8ad51cf8256dffceb55b0610/setuptools-84.2.1-py3-none-any.whl",
+      "algorithm": "SHA256",
+      "hash": "ca140b45d5325a9478f880e351484f62fef15f336462e449ca0c03c873d589c2",
+      "license": "MIT"
+    },
+    {
+      "name": "wheel",
+      "version": "0.48.0",
+      "file": "wheel-0.48.0-py3-none-any.whl",
+      "url": "https://files.pythonhosted.org/packages/2e/29/69cfbb602cd91690c55d38ba9fe53e6a7e76a6fa647bf38f19c138d25449/wheel-0.48.0-py3-none-any.whl",
+      "algorithm": "SHA256",
+      "hash": "3217dcc807155e45db462d7ef2431f5ddda0d7273b700d05a67b271ceb1287ab",
+      "license": "MIT"
+    },
+    {
+      "name": "packaging",
+      "version": "26.4",
+      "file": "packaging-26.4-py3-none-any.whl",
+      "url": "https://files.pythonhosted.org/packages/ba/7b/5504f91c9c2733f693d7759e50ede5d27119d4da7e5836c46d3b5ff81d56/packaging-26.4-py3-none-any.whl",
+      "algorithm": "SHA256",
+      "hash": "81383611a09c1bc0b08b76e0fd5829d7c6824c65b27a6aee339da133f4233ea2",
+      "license": "Apache-2.0 OR BSD-2-Clause"
+    }
+  ]
 }

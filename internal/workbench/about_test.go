@@ -6,19 +6,22 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/sylvinus/agent-vm/internal/appupdate"
-	"github.com/sylvinus/agent-vm/internal/version"
+	"github.com/Lee-xeo/Claude-Cage/internal/appupdate"
+	"github.com/Lee-xeo/Claude-Cage/internal/desktopclient"
+	"github.com/Lee-xeo/Claude-Cage/internal/version"
 )
 
 func TestAboutUsesLocalBuildAndAuthenticatedUpdateEgress(t *testing.T) {
+	// Proxy lookup prefers the lowercase name, so isolate both spellings from the host.
 	t.Setenv("HTTPS_PROXY", "http://127.0.0.1:1")
+	t.Setenv("https_proxy", "http://127.0.0.1:1")
 	t.Setenv("NO_PROXY", "")
 	t.Setenv("no_proxy", "")
 	s := testServer(t)
 	// A selected remote host must never own this software's build information.
-	s.remote = newRemoteGateway(s.profile)
-	s.remote.setRemote(true)
-	t.Cleanup(s.remote.close)
+	s.remote = desktopclient.NewGateway(s.profile)
+	s.remote.SetRemote(true)
+	t.Cleanup(s.remote.Close)
 	if got := request(s, "GET", "/api/client/about", "", "", false).Code; got != 401 {
 		t.Fatalf("unauthenticated: %d", got)
 	}

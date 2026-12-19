@@ -4,12 +4,14 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"reflect"
 	"runtime"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -25,15 +27,31 @@ import (
 	"github.com/lima-vm/lima/v2/pkg/portfwd"
 	"github.com/lima-vm/lima/v2/pkg/registry"
 
-	"github.com/sylvinus/agent-vm/internal/cage"
-	"github.com/sylvinus/agent-vm/internal/limaembed"
-	"github.com/sylvinus/agent-vm/internal/paths"
+	"github.com/Lee-xeo/Claude-Cage/internal/cage"
+	"github.com/Lee-xeo/Claude-Cage/internal/durable"
+	"github.com/Lee-xeo/Claude-Cage/internal/host"
+	"github.com/Lee-xeo/Claude-Cage/internal/limaembed"
+	"github.com/Lee-xeo/Claude-Cage/internal/paths"
 )
 
 func newTestLima(t *testing.T) *Lima {
 	t.Helper()
-	home := t.TempDir()
+	// Testing's name-based TempDir can exceed Lima's socket budget.
+	base := ""
+	if runtime.GOOS == "darwin" {
+		base = "/tmp"
+	}
+	home, err := os.MkdirTemp(base, "lima-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if err := host.RemoveAllWritable(home); err != nil {
+			t.Error(err)
+		}
+	})
 	t.Setenv("LIMA_HOME", home)
+	t.Setenv("CAGE_LOGICAL_LIMA_HOME", "")
 	t.Setenv("LIMA_TEMPLATES_PATH", "")
 	l, err := NewLima(home, t.TempDir())
 	if err != nil {
@@ -45,6 +63,29 @@ func newTestLima(t *testing.T) *Lima {
 		t.Fatal(err)
 	}
 	return l
+}
+
+func TestLimaCreateRejectsSocketPathTooLong(t *testing.T) {
+	home := filepath.Join(t.TempDir(), strings.Repeat("private-path-", 9))
+	t.Setenv("LIMA_HOME", home)
+	t.Setenv("CAGE_LOGICAL_LIMA_HOME", "")
+	lima, err := NewLima(home, t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Path validation must run before trying to load this nonexistent template.
+	err = lima.Create(context.Background(), "base-building", "missing.yaml", Settings{}, io.Discard)
+	if !errors.Is(err, ErrNameTooLong) || !errors.Is(err, cage.ErrLimaSocketPathTooLong) ||
+		strings.Contains(err.Error(), home) || !strings.Contains(err.Error(), "最多") {
+		t.Fatalf("Create should return a path-free length error: %v", err)
+	}
+	if _, err := os.Stat(home); !os.IsNotExist(err) {
+		t.Fatalf("Create touched Lima home: %v", err)
+	}
+	err = lima.Create(context.Background(), strings.Repeat("x", 77), "missing.yaml", Settings{}, io.Discard)
+	if !errors.Is(err, ErrNameTooLong) || errors.Is(err, cage.ErrLimaSocketPathTooLong) {
+		t.Fatalf("Create should distinguish Lima's instance-name limit: %v", err)
+	}
 }
 
 func TestCageDebianMirrors(t *testing.T) {
@@ -151,9 +192,10 @@ func TestLimaLifecycle(t *testing.T) {
 		t.Errorf("MaxName = %d: the test's Lima home is long, it should be less than 76", m)
 	}
 
-	proj := t.TempDir()
+	// Spelled as agent-vm spells a share: C:/x on Windows, /c/x in the guest.
+	proj := paths.Host(t.TempDir())
 	off := false
-	mounts := []Mount{{Location: proj, MountPoint: proj, Writable: true,
+	mounts := []Mount{{Location: proj, MountPoint: paths.Guest(proj), Writable: true,
 		SSHFS: &SSHFS{SFTPDriver: "builtin", Cache: &off, ReadonlyNames: []string{".git", ".hg"}}}}
 	rev := ReverseSSHFS
 	port := 23456
@@ -170,9 +212,13 @@ func TestLimaLifecycle(t *testing.T) {
 
 	// A path Lima reads as written; those it would read as another (a Go
 	// template, what JSON escapes) refused, nothing written.
-	amp := filepath.Join(t.TempDir(), "R&D <x>")
+	name := "R&D <x>"
+	if runtime.GOOS == "windows" {
+		name = "R&D x" // Windows file names cannot hold < or >.
+	}
+	amp := paths.Host(filepath.Join(t.TempDir(), name))
 	os.MkdirAll(amp, 0o755)
-	withAmp := []Mount{{Location: amp, MountPoint: amp, Writable: true, SSHFS: &SSHFS{SFTPDriver: "builtin", ReadonlyNames: []string{".git", "a&b"}}}}
+	withAmp := []Mount{{Location: amp, MountPoint: paths.Guest(amp), Writable: true, SSHFS: &SSHFS{SFTPDriver: "builtin", ReadonlyNames: []string{".git", "a&b"}}}}
 	if err := l.Edit(ctx, "p-12345678", Settings{Mounts: &withAmp}); err != nil {
 		t.Fatal(err)
 	}
@@ -231,8 +277,8 @@ func TestLimaLifecycle(t *testing.T) {
 	}
 
 	// Never started with a share not confined to its folder.
-	plain := []Mount{{Location: proj, Writable: true}}
-	builtin := []Mount{{Location: proj, Writable: true, SSHFS: &SSHFS{SFTPDriver: "builtin"}}}
+	plain := []Mount{{Location: proj, MountPoint: paths.Guest(proj), Writable: true}}
+	builtin := []Mount{{Location: proj, MountPoint: paths.Guest(proj), Writable: true, SSHFS: &SSHFS{SFTPDriver: "builtin"}}}
 	for _, set := range []Settings{{Mounts: &plain, MountType: &rev}, {Mounts: &builtin, MountType: &def}} {
 		if err := l.Edit(ctx, "p-12345678", set); err != nil {
 			t.Fatal(err)
@@ -272,9 +318,10 @@ func TestLimaLifecycle(t *testing.T) {
 	}
 }
 
-// Start gives a VM, made before or not, the rule leaving the guest's
-// ephemeral ports unforwarded: on 127.0.0.1, 0.0.0.0, ::, TCP or UDP, as
-// Lima's forwarder reads it. Other ports are forwarded still.
+// Start gives a VM, made before or not, the rules leaving the guest's
+// ephemeral ports, the host tools port and the guest-only service ports
+// unforwarded: on 127.0.0.1, 0.0.0.0, ::, TCP or UDP, as Lima's forwarder
+// reads it. Other ports are forwarded still.
 func TestLimaEphemeralPorts(t *testing.T) {
 	ctx := context.Background()
 	l := newTestLima(t)
@@ -298,7 +345,7 @@ func TestLimaEphemeralPorts(t *testing.T) {
 	if err != nil || inst.Config == nil {
 		t.Fatalf("inspect: %v %v", err, inst.Errors)
 	}
-	if n := len(inst.Config.PortForwards); n != 2 || inst.Config.PortForwards[0].GuestPort != 40000 {
+	if n := len(inst.Config.PortForwards); n != 5 || inst.Config.PortForwards[0].GuestPort != 40000 {
 		t.Errorf("port forwards: %+v", inst.Config.PortForwards)
 	}
 	def := limatype.PortForward{}
@@ -313,6 +360,9 @@ func TestLimaEphemeralPorts(t *testing.T) {
 		{Protocol: "tcp", Ip: "0.0.0.0", Port: 45000},
 		{Protocol: "tcp", Ip: "::", Port: 60999},
 		{Protocol: "udp", Ip: "0.0.0.0", Port: 50000},
+		{Protocol: "tcp", Ip: "127.0.0.1", Port: 18962},
+		{Protocol: "tcp", Ip: "127.0.0.1", Port: 18080},
+		{Protocol: "tcp", Ip: "127.0.0.1", Port: 16080},
 	} {
 		got = nil
 		fw.OnEvent(cctx, nil, &api.Event{AddedLocalPorts: []*api.IPPort{p}})
@@ -326,13 +376,84 @@ func TestLimaEphemeralPorts(t *testing.T) {
 	if len(got) != 1 || got[0].Type == events.PortForwardEventNotForwarding {
 		t.Errorf("32767: %+v", got)
 	}
+	// The host's VNC reaches the guest's 15900 through Lima: forwarded.
+	got = nil
+	fw.OnEvent(cctx, nil, &api.Event{AddedLocalPorts: []*api.IPPort{{Protocol: "tcp", Ip: "127.0.0.1", Port: 15900}}})
+	if len(got) != 1 || got[0].Type == events.PortForwardEventNotForwarding {
+		t.Errorf("15900: %+v", got)
+	}
 
 	// Once there, not written again.
 	y := filepath.Join(inst.Dir, "lima.yaml")
 	before, _ := os.ReadFile(y)
 	l.Start(ctx, "p-12345678", io.Discard)
-	if after, _ := os.ReadFile(y); string(after) != string(before) || strings.Count(string(after), "ignore: true") != 1 {
+	if after, _ := os.ReadFile(y); string(after) != string(before) || strings.Count(string(after), "ignore: true") != 4 {
 		t.Errorf("rewritten:\n%s", after)
+	}
+}
+
+func TestCageLimaStartKeepsOnlyExplicitTCPAndUDPForwards(t *testing.T) {
+	ctx := t.Context()
+	l := newTestLima(t)
+	mounts := []Mount{{Location: t.TempDir(), Writable: true}}
+	rev := ReverseSSHFS
+	const name = "p-12345678"
+	// A pre-existing VM with an explicit developer port. An unconfined mount
+	// lets Start apply its compatibility settings without booting a VM in CI.
+	if err := l.Create(ctx, name, "template:debian-13", Settings{Mounts: &mounts, MountType: &rev}, io.Discard); err != nil {
+		t.Fatal(err)
+	}
+	yamlPath := filepath.Join(os.Getenv("LIMA_HOME"), name, "lima.yaml")
+	original, err := os.ReadFile(yamlPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(yamlPath, append(original, "\nportForwards:\n- guestPort: 3000\n  hostPort: 3300\n  proto: tcp\n"...), 0600); err != nil {
+		t.Fatal(err)
+	}
+	configPath := filepath.Join(t.TempDir(), "config.json")
+	if err := os.WriteFile(configPath, []byte("{}"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv(cage.ConfigEnv, configPath)
+	if err := l.Start(ctx, name, io.Discard); !errors.Is(err, ErrUnconfined) {
+		t.Fatalf("start: %v", err)
+	}
+	inst, err := l.inspect(ctx, name)
+	if err != nil || inst.Config == nil {
+		t.Fatalf("inspect %s: %v", name, err)
+	}
+	defaultForward := limatype.PortForward{}
+	limayaml.FillPortForwardDefaults(&defaultForward, inst.Dir, inst.Config.User, inst.Param)
+	var got []events.PortForwardEvent
+	fw := portfwd.NewPortForwarder(append(inst.Config.PortForwards, defaultForward), false, false, func(ev *events.PortForwardEvent) { got = append(got, *ev) })
+	defer fw.Close()
+	for _, port := range []*api.IPPort{
+		{Protocol: "tcp", Ip: "127.0.0.1", Port: 15900},
+		{Protocol: "tcp", Ip: "::1", Port: 18500},
+		{Protocol: "tcp", Ip: "0.0.0.0", Port: 8080},
+		{Protocol: "udp", Ip: "::", Port: 3000},
+	} {
+		got = nil
+		fw.OnEvent(ctx, nil, &api.Event{AddedLocalPorts: []*api.IPPort{port}})
+		if len(got) != 1 || got[0].Type != events.PortForwardEventNotForwarding {
+			t.Errorf("implicitly forwarded %v: %+v", port, got)
+		}
+	}
+	got = nil
+	fw.OnEvent(ctx, nil, &api.Event{AddedLocalPorts: []*api.IPPort{{Protocol: "tcp", Ip: "127.0.0.1", Port: 3000}}})
+	if len(got) != 1 || got[0].HostAddr != "127.0.0.1:3300" {
+		t.Fatalf("explicit forward was lost: %+v", got)
+	}
+	before, err := os.ReadFile(yamlPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := l.Start(ctx, name, io.Discard); !errors.Is(err, ErrUnconfined) {
+		t.Fatalf("repeat start: %v", err)
+	}
+	if after, err := os.ReadFile(yamlPath); err != nil || string(after) != string(before) {
+		t.Fatalf("repeat start rewrote forwarding rules: %v", err)
 	}
 }
 
@@ -497,6 +618,153 @@ func TestUserLimaHome(t *testing.T) {
 	}
 }
 
+// A child agent-vm process sees the user's LIMA_HOME, not the one NewLima set.
+func TestChildEnvRestoresUserLimaHome(t *testing.T) {
+	oldSet, oldUser := limaHomeSet, userLimaHome
+	t.Cleanup(func() { limaHomeSet, userLimaHome = oldSet, oldUser })
+	homes := func(env []string) []string {
+		var found []string
+		for _, entry := range env {
+			if key, value, _ := strings.Cut(entry, "="); strings.EqualFold(key, "LIMA_HOME") {
+				found = append(found, value)
+			}
+		}
+		return found
+	}
+	ours := t.TempDir()
+
+	limaHomeSet, userLimaHome = "", ""
+	user := t.TempDir()
+	t.Setenv("LIMA_HOME", user)
+	if got := homes(ChildEnv()); !slices.Equal(got, []string{user}) {
+		t.Errorf("before NewLima: %q", got)
+	}
+	if _, err := NewLima(ours, t.TempDir()); err != nil {
+		t.Fatal(err)
+	}
+	if got := homes(ChildEnv()); !slices.Equal(got, []string{user}) {
+		t.Errorf("with the user's LIMA_HOME: %q, want %q", got, user)
+	}
+
+	limaHomeSet, userLimaHome = "", ""
+	os.Unsetenv("LIMA_HOME")
+	if _, err := NewLima(ours, t.TempDir()); err != nil {
+		t.Fatal(err)
+	}
+	if os.Getenv("LIMA_HOME") != ours {
+		t.Fatal("NewLima did not set LIMA_HOME")
+	}
+	if got := homes(ChildEnv()); len(got) != 0 {
+		t.Errorf("without the user's LIMA_HOME: %q", got)
+	}
+}
+
+// A program started while WithLimaAt looks at another Lima home never
+// inherits its passing LIMA_HOME or CAGE_LOGICAL_LIMA_HOME.
+func TestChildEnvNeverSeesWithLimaAt(t *testing.T) {
+	oldSet, oldUser := limaHomeSet, userLimaHome
+	t.Cleanup(func() { limaHomeSet, userLimaHome = oldSet, oldUser })
+	limaHomeSet, userLimaHome = "", ""
+	user, passing := t.TempDir(), t.TempDir()
+	t.Setenv("LIMA_HOME", user)
+	t.Setenv(logicalLimaHomeEnv, "")
+	os.Unsetenv(logicalLimaHomeEnv)
+	check := func(from string, env []string) error {
+		var homes []string
+		for _, entry := range env {
+			key, value, _ := strings.Cut(entry, "=")
+			if strings.EqualFold(key, logicalLimaHomeEnv) {
+				return fmt.Errorf("%s: %s=%s", from, key, value)
+			}
+			if strings.EqualFold(key, "LIMA_HOME") {
+				homes = append(homes, value)
+			}
+		}
+		if !slices.Equal(homes, []string{user}) {
+			return fmt.Errorf("%s: LIMA_HOME %q, want %q", from, homes, user)
+		}
+		return nil
+	}
+
+	// Called while fn runs, both wait for it and see the values put back.
+	inside, release := make(chan struct{}), make(chan struct{})
+	done := make(chan error, 1)
+	go func() {
+		done <- WithLimaAt(passing, t.TempDir(), true, func(*Lima) error {
+			close(inside)
+			<-release
+			return nil
+		})
+	}()
+	<-inside
+	set := os.Getenv("LIMA_HOME") == passing && os.Getenv(logicalLimaHomeEnv) == passing
+	got := make(chan error, 2)
+	go func() { got <- check("ChildEnv", ChildEnv()) }()
+	go func() { got <- check("Environ", Environ()) }()
+	pending := 2
+	select {
+	case err := <-got:
+		pending--
+		t.Errorf("returned while WithLimaAt runs: %v", err)
+	case <-time.After(100 * time.Millisecond):
+	}
+	// Released before any failure is reported: later tests take the lock.
+	close(release)
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+	if !set {
+		t.Fatal("WithLimaAt did not set both variables")
+	}
+	for range pending {
+		if err := <-got; err != nil {
+			t.Error(err)
+		}
+	}
+
+	// Started at any moment around it.
+	stop, written := make(chan struct{}), make(chan error, 1)
+	go func() {
+		for {
+			select {
+			case <-stop:
+				written <- nil
+				return
+			default:
+			}
+			if err := WithLimaAt(passing, "", true, func(*Lima) error { return nil }); err != nil {
+				written <- err
+				return
+			}
+		}
+	}()
+	var readers sync.WaitGroup
+	failed := make(chan error, 4)
+	for range 4 {
+		readers.Go(func() {
+			for i := range 2000 {
+				env := ChildEnv()
+				if i%2 == 1 {
+					env = Environ()
+				}
+				if err := check("concurrent", env); err != nil {
+					failed <- err
+					return
+				}
+			}
+		})
+	}
+	readers.Wait()
+	close(stop)
+	if err := <-written; err != nil {
+		t.Fatal(err)
+	}
+	close(failed)
+	if err := <-failed; err != nil {
+		t.Error(err)
+	}
+}
+
 func TestLimaDrivers(t *testing.T) {
 	l := newTestLima(t)
 	ctx := t.Context()
@@ -567,5 +835,28 @@ func TestLimaEditConcurrent(t *testing.T) {
 		if strings.HasSuffix(e.Name(), ".tmp") {
 			t.Errorf("left behind: %s", e.Name())
 		}
+	}
+}
+
+func TestLimaEditFlushesTheInstanceDirectory(t *testing.T) {
+	ctx := context.Background()
+	l := newTestLima(t)
+	none := []Mount{}
+	if err := l.Create(ctx, "p-87654321", "template:debian-13", Settings{Mounts: &none}, io.Discard); err != nil {
+		t.Fatal(err)
+	}
+	var synced []string
+	original := durable.SyncDir
+	durable.SyncDir = func(d string) error { synced = append(synced, d); return original(d) }
+	t.Cleanup(func() { durable.SyncDir = original })
+	if err := l.Edit(ctx, "p-87654321", Settings{CPUs: 2}); err != nil {
+		t.Fatal(err)
+	}
+	p, err := l.Get(ctx, "p-87654321")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(synced) != 1 || synced[0] != p.Dir {
+		t.Fatalf("synced %q, instance %q", synced, p.Dir)
 	}
 }

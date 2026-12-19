@@ -2,7 +2,7 @@
 // The debugger permission maps CDP target IDs to Chrome tab IDs. We never
 // attach a debugger through the extension or accept messages from webpages.
 const targetsByTab = new Map();
-globalThis.manageCageExtensions = async function (input) {
+globalThis.manageExtensions = async function (input) {
   const items = (await chrome.management.getAll()).filter(item => item.id !== chrome.runtime.id && item.type === 'extension');
   if (input.mode === 'list') return { items: items.map(({ id, name, description, version, enabled, mayDisable, optionsUrl, permissions, hostPermissions, installType }) =>
     ({ id, name, description, version, enabled, mayDisable, optionsUrl, permissions, hostPermissions, installType })) };
@@ -14,6 +14,63 @@ globalThis.manageCageExtensions = async function (input) {
   await chrome.management.setEnabled(input.id, input.mode === 'enable');
   return { ok: true };
 };
+function isHistoryURL(value) {
+  if (typeof value !== 'string' || !value || value.length > 16384) return false;
+  try {
+    const parsed = new URL(value);
+    if (!['http:', 'https:'].includes(parsed.protocol) || parsed.username || parsed.password) return false;
+    if (parsed.hostname === '127.0.0.1' && parsed.port === '18080') return false;
+    return true;
+  } catch {
+    return false;
+  }
+}
+const historyRanges = {
+  hour: 60 * 60 * 1000,
+  day: 24 * 60 * 60 * 1000,
+  week: 7 * 24 * 60 * 60 * 1000,
+};
+globalThis.manageCageHistory = async function (input) {
+  const mode = input?.mode || 'list';
+  if (mode === 'list') {
+    const query = typeof input?.query === 'string' ? input.query.trim().slice(0, 500) : '';
+    const limit = Math.max(1, Math.min(500, Number.isInteger(input?.limit) ? input.limit : 100));
+    const startTime = Number.isFinite(input?.startTime) && input.startTime >= 0 ? input.startTime : 0;
+    const params = { text: query, startTime, maxResults: Math.min(1000, limit + 80) };
+    if (Number.isFinite(input?.endTime) && input.endTime > 0) params.endTime = input.endTime;
+    const raw = await chrome.history.search(params);
+    const items = raw
+      .filter(item => isHistoryURL(item?.url))
+      .sort((a, b) => (Number(b.lastVisitTime) || 0) - (Number(a.lastVisitTime) || 0))
+      .slice(0, limit)
+      .map(item => ({
+        id: String(item.id || item.url),
+        url: item.url,
+        title: String(item.title || '').slice(0, 300),
+        lastVisitTime: Number(item.lastVisitTime) || 0,
+        visitCount: Math.max(1, Number(item.visitCount) || 1),
+      }));
+    return { items };
+  }
+  if (mode === 'delete') {
+    if (!isHistoryURL(input?.url)) throw new Error('历史记录地址无效');
+    await chrome.history.deleteUrl({ url: input.url });
+    return { ok: true };
+  }
+  if (mode === 'clear') {
+    const range = input?.range || 'all';
+    if (range === 'all') {
+      await chrome.history.deleteAll();
+      return { ok: true };
+    }
+    const span = historyRanges[range];
+    if (!span) throw new Error('清除范围无效');
+    const endTime = Date.now();
+    await chrome.history.deleteRange({ startTime: Math.max(0, endTime - span), endTime });
+    return { ok: true };
+  }
+  throw new Error('历史记录操作无效');
+};
 let managedSplit;
 const faviconVersions = new Map();
 chrome.tabs.onUpdated.addListener((tabId, changes) => {
@@ -21,14 +78,14 @@ chrome.tabs.onUpdated.addListener((tabId, changes) => {
   faviconVersions.set(tabId, (faviconVersions.get(tabId) || 0) + 1);
   void chrome.debugger.getTargets().then(targets => {
     const target = targets.find(item => item.tabId === tabId);
-    if (target) globalThis.cageFaviconChanged?.(target.id);
+    if (target) globalThis.paneFaviconChanged?.(target.id);
   }).catch(() => {});
 });
 chrome.tabs.onRemoved.addListener(tabId => faviconVersions.delete(tabId));
 
 // Read Chromium's decoded favicon cache. The extension never requests a site's
 // icon URL, so its permissions cannot bypass the webpage's image policy.
-globalThis.readCageFavicon = async function (targetId) {
+globalThis.readPaneFavicon = async function (targetId) {
   try {
     const targets = await chrome.debugger.getTargets();
     const tabId = targets.find(target => target.id === targetId)?.tabId;
@@ -57,7 +114,7 @@ globalThis.readCageFavicon = async function (targetId) {
 
 chrome.tabs.onActivated.addListener(({ tabId }) => {
   const target = targetsByTab.get(tabId);
-  if (target) globalThis.cagePaneActivated?.(target);
+  if (target) globalThis.paneActivated?.(target);
 });
 
 chrome.tabs.onUpdated.addListener((id, changes) => {
@@ -65,11 +122,11 @@ chrome.tabs.onUpdated.addListener((id, changes) => {
   if (target && "splitViewId" in changes && changes.splitViewId !== managedSplit) {
     targetsByTab.clear();
     managedSplit = null;
-    globalThis.cagePaneSeparated?.(target);
+    globalThis.paneSeparated?.(target);
   }
 });
 
-globalThis.setCageSplit = async function (left, right) {
+globalThis.setSplitPanes = async function (left, right) {
   if (!chrome.tabs.createSplit) throw new Error("Chromium 155 or later is required");
   const targets = await chrome.debugger.getTargets();
   const findTab = id => targets.find(t => t.id === id)?.tabId;
